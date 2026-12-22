@@ -12,14 +12,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libglib2.0-0 libsm6 libxext6 libxrender1 \
+    libgl1 libglib2.0-0 libsm6 libxext6 libxrender1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Install CPU-only PyTorch first so image stays lean and builds quickly
 RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision
 
 COPY requirements-cloud.txt .
-RUN pip install --no-cache-dir -r requirements-cloud.txt
+RUN pip install --no-cache-dir -r requirements-cloud.txt \
+    && pip uninstall -y opencv-python opencv-contrib-python || true \
+    && pip install --no-cache-dir --force-reinstall opencv-python-headless>=4.9.0
 
 COPY . .
 
