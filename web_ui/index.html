@@ -868,6 +868,7 @@
           <div class="video-card-head"><span>Original Video (Top)</span><span id="rawResTag">Input · Click to Enlarge</span></div>
           <div class="video-frame" id="rawFrameWrap" onclick="openBigView('raw')">
             <img id="rawStream" src="/stream/raw" alt="Original Input Feed" />
+            <video id="rawLocalVideo" autoplay playsinline muted style="display:none; width:100%; height:100%; object-fit:contain;"></video>
           </div>
         </div>
 
@@ -978,6 +979,7 @@
       <button class="btn btn-red" onclick="closeBigView()">✕ Close [Esc]</button>
     </div>
     <img id="bigModalImg" alt="Expanded Video View" />
+    <video id="bigModalVideo" autoplay playsinline muted style="display:none; max-width:96vw; max-height:86vh; object-fit:contain; border:1px solid var(--border); border-radius:8px; background:#01050c;"></video>
   </div>
 
   <!-- Group Share Modal (Same Wi-Fi LAN + Public Internet Tunnel) -->
@@ -1155,16 +1157,22 @@
 
     let bCamStream = null;
     let bCamTimer = null;
-    let bCamVideo = null;
     let bCamCanvas = null;
-    let bCamBusy = false;
+    let bCamInFlight = 0;
+    let bCamSeq = 0;
     let bCamDeviceIdx = -1;
 
     function stopBrowserCam() {
       if (bCamTimer) { clearInterval(bCamTimer); bCamTimer = null; }
       if (bCamStream) { bCamStream.getTracks().forEach(t => t.stop()); bCamStream = null; }
-      if (bCamVideo) { bCamVideo.srcObject = null; }
-      bCamBusy = false;
+      const lv = document.getElementById('rawLocalVideo');
+      const rs = document.getElementById('rawStream');
+      if (lv) { lv.srcObject = null; lv.style.display = 'none'; }
+      if (rs) {
+        rs.style.display = 'block';
+        if (!rs.src || !rs.src.includes('/stream/raw')) rs.src = '/stream/raw' + STREAM_QS;
+      }
+      bCamInFlight = 0;
     }
 
     async function startBrowserCam(preferPhoneOrCycle = false) {
@@ -1197,8 +1205,8 @@
         }
 
         const constraints = chosen && chosen.deviceId
-          ? { video: { deviceId: { exact: chosen.deviceId }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }
-          : { video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false };
+          ? { video: { deviceId: { exact: chosen.deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false }
+          : { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false };
 
         try {
           bCamStream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -1206,18 +1214,16 @@
           bCamStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
         }
 
-        if (!bCamVideo) {
-          bCamVideo = document.createElement('video');
-          bCamVideo.setAttribute('autoplay', '');
-          bCamVideo.setAttribute('playsinline', '');
-          bCamVideo.playsInline = true;
-          bCamVideo.muted = true;
-          bCamVideo.style.cssText = 'position:fixed;width:2px;height:2px;opacity:0.001;pointer-events:none;bottom:0;right:0;';
-          document.body.appendChild(bCamVideo);
-          bCamCanvas = document.createElement('canvas');
-        }
-        bCamVideo.srcObject = bCamStream;
-        await bCamVideo.play();
+        // Show raw camera directly inside Original Video (zero latency) and save 100% of /stream/raw bandwidth!
+        const lv = document.getElementById('rawLocalVideo');
+        const rs = document.getElementById('rawStream');
+        rs.src = '';
+        rs.style.display = 'none';
+        lv.srcObject = bCamStream;
+        lv.style.display = 'block';
+        await lv.play();
+
+        if (!bCamCanvas) bCamCanvas = document.createElement('canvas');
         await setSource('browser-cam');
 
         const trackLabel = (bCamStream.getVideoTracks()[0] && bCamStream.getVideoTracks()[0].label) || (chosen && chosen.label) || 'Device Camera';
@@ -1225,28 +1231,35 @@
         const bBtn = document.querySelector('[data-src="browser-cam"]');
         if (bBtn) bBtn.innerText = `📷 ${shortLabel} (${(bCamDeviceIdx >= 0 ? bCamDeviceIdx + 1 : 1)}/${Math.max(1, devs.length)})`;
         box.classList.remove('error');
-        box.innerText = `Live camera active: ${trackLabel}. Click the camera button again to switch cameras (DroidCam / Default Cam).`;
+        box.innerText = `Zero-lag camera active: ${trackLabel}. Click again to switch cameras (DroidCam / Default Cam).`;
 
+        // Upload compact 480px JPEGs with 2 pipelined in-flight requests + X-Seq ordering (~16-18 FPS even over internet)
+        bCamSeq = 0;
         bCamTimer = setInterval(() => {
-          if (!bCamStream || bCamBusy || !bCamVideo.videoWidth) return;
-          const tw = 640;
-          const th = Math.max(180, Math.round((bCamVideo.videoHeight / bCamVideo.videoWidth) * tw));
+          if (!bCamStream || bCamInFlight >= 2 || !lv.videoWidth) return;
+          const tw = 480;
+          const th = Math.max(160, Math.round((lv.videoHeight / lv.videoWidth) * tw));
           if (bCamCanvas.width !== tw || bCamCanvas.height !== th) {
             bCamCanvas.width = tw;
             bCamCanvas.height = th;
           }
           const ctx = bCamCanvas.getContext('2d');
-          ctx.drawImage(bCamVideo, 0, 0, tw, th);
-          bCamBusy = true;
+          ctx.drawImage(lv, 0, 0, tw, th);
+          const mySeq = ++bCamSeq;
+          bCamInFlight += 1;
           bCamCanvas.toBlob(async blob => {
             try {
-              if (blob) {
-                await fetch('/api/browser_frame', { method: 'POST', body: blob });
+              if (blob && bCamStream) {
+                await fetch('/api/browser_frame', {
+                  method: 'POST',
+                  headers: { 'X-Seq': String(mySeq) },
+                  body: blob,
+                });
               }
             } catch (e) {}
-            bCamBusy = false;
-          }, 'image/jpeg', 0.72);
-        }, 100);
+            bCamInFlight = Math.max(0, bCamInFlight - 1);
+          }, 'image/jpeg', 0.58);
+        }, 55);
       } catch (err) {
         box.classList.add('error');
         box.innerText = 'Camera access denied or unavailable: ' + err.message;
@@ -1420,16 +1433,29 @@
       if (roiDrawMode) return;
       const modal = document.getElementById('bigModal');
       const img = document.getElementById('bigModalImg');
+      const vid = document.getElementById('bigModalVideo');
       const title = document.getElementById('bigModalTitle');
       const hdQs = IS_VIEW_ONLY ? '?view=1&hd=1' : '?hd=1';
       // Pause small duplicate stream while expanded so browser decodes cleanly with zero lag
       document.getElementById('rawStream').src = '';
       document.getElementById('hudStream').src = '';
-      if (which === 'raw') {
+      if (which === 'raw' && bCamStream) {
+        title.innerText = 'ORIGINAL VIDEO — ZERO-LAG LOCAL CAMERA (FULL VIEW)';
+        img.style.display = 'none';
+        img.src = '';
+        vid.style.display = 'block';
+        vid.srcObject = bCamStream;
+      } else if (which === 'raw') {
         title.innerText = 'ORIGINAL VIDEO — LIVE INPUT (FULL VIEW)';
+        vid.style.display = 'none';
+        vid.srcObject = null;
+        img.style.display = 'block';
         img.src = '/stream/raw' + hdQs;
       } else {
         title.innerText = 'PROCESSED VIDEO — EO-IR SEEKER & KALMAN TRACKING (FULL VIEW)';
+        vid.style.display = 'none';
+        vid.srcObject = null;
+        img.style.display = 'block';
         img.src = '/stream/hud' + hdQs;
       }
       modal.classList.add('open');
@@ -1438,9 +1464,13 @@
     function closeBigView() {
       const modal = document.getElementById('bigModal');
       const img = document.getElementById('bigModalImg');
+      const vid = document.getElementById('bigModalVideo');
       modal.classList.remove('open');
       img.src = '';
-      document.getElementById('rawStream').src = '/stream/raw' + STREAM_QS;
+      img.style.display = 'block';
+      vid.srcObject = null;
+      vid.style.display = 'none';
+      if (!bCamStream) document.getElementById('rawStream').src = '/stream/raw' + STREAM_QS;
       document.getElementById('hudStream').src = '/stream/hud' + STREAM_QS;
     }
 

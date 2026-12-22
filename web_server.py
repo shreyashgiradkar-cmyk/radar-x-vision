@@ -247,9 +247,11 @@ class RadarEngine:
         self._mask_active_until: float = 0.0
         self._mpl_active_until: float = 0.0
         self._live_frame_lock = threading.Lock()
+        self._live_frame_event = threading.Event()
         self._latest_live_frame: Optional[np.ndarray] = None
         self._latest_live_seq: int = 0
         self._consumed_live_seq: int = 0
+        self._last_browser_seq: int = 0
 
         # Latest encoded JPEG buffers
         placeholder = np.full((self.cfg.frame_height, self.cfg.frame_width, 3), (8, 14, 24), dtype=np.uint8)
@@ -312,6 +314,8 @@ class RadarEngine:
                 self._latest_live_frame = None
                 self._latest_live_seq = 0
                 self._consumed_live_seq = 0
+                self._last_browser_seq = 0
+            self._live_frame_event.clear()
             with self._state_lock:
                 self._status_text = "ACTIVE · BROWSER-CAM (ALLOW CAMERA)"
             return True, "BROWSER-CAM"
@@ -381,7 +385,7 @@ class RadarEngine:
             self._status_text = f"ACTIVE · {label}"
         return True, label
 
-    def push_browser_frame(self, jpg_bytes: bytes) -> bool:
+    def push_browser_frame(self, jpg_bytes: bytes, seq: int = 0) -> bool:
         """Accept a live JPEG frame from any group member's browser camera."""
         if not jpg_bytes or self._source_key != "browser-cam" or self.paused:
             return False
@@ -394,11 +398,16 @@ class RadarEngine:
             return False
         rw, rh = raw_frame.shape[1], raw_frame.shape[0]
         self._src_resolution = f"{rw}×{rh}"
-        self._src_fps = 12.0
+        self._src_fps = 20.0
         self._total_frames = 0
         with self._live_frame_lock:
+            if seq > 0:
+                if seq < self._last_browser_seq:
+                    return True  # Drop stale out-of-order upload
+                self._last_browser_seq = seq
             self._latest_live_frame = raw_frame
             self._latest_live_seq += 1
+        self._live_frame_event.set()
         return True
 
     def restart_source(self) -> None:
@@ -588,6 +597,7 @@ class RadarEngine:
                     with self._live_frame_lock:
                         self._latest_live_frame = raw_frame
                         self._latest_live_seq += 1
+                    self._live_frame_event.set()
             time.sleep(0.012)
 
     def _build_motion_mask_img(
@@ -683,7 +693,8 @@ class RadarEngine:
                         raw_frame = self._latest_live_frame
                         self._consumed_live_seq = self._latest_live_seq
                 if raw_frame is None:
-                    time.sleep(0.012)
+                    self._live_frame_event.wait(timeout=0.03)
+                    self._live_frame_event.clear()
                     continue
 
             now = time.monotonic()
@@ -734,7 +745,7 @@ class RadarEngine:
                     hud_sd = cv2.resize(hud_frame, (854, 480), interpolation=cv2.INTER_AREA)
                     hud_jpg = _encode_jpeg(hud_sd, quality=62)
                 if now < self._hud_hd_until:
-                    hud_hd_jpg = _encode_jpeg(hud_frame, quality=74)
+                    hud_hd_jpg = _encode_jpeg(hud_frame, quality=64)
 
             # Encode Motion Mask and Matplotlib streams only when a viewer tab is active (saves CPU)
             mask_jpg = None
@@ -1026,7 +1037,7 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
                         cur_key = (engine._source_key, engine._frame_idx)
                         jpg = getattr(engine, target_attr)
                     if cur_key == last_sent_key and last_sent_key is not None:
-                        time.sleep(0.012)
+                        time.sleep(0.008)
                         continue
                     last_sent_key = cur_key
                     last_send_t = now_s
@@ -1038,7 +1049,7 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
                         + b"\r\n"
                     )
                     self.wfile.flush()
-                    time.sleep(0.01)
+                    time.sleep(0.008)
             except (OSError, TimeoutError, BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 return
 
@@ -1138,7 +1149,11 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
                 res = engine.apply_control(data)
                 self._send_json(res)
             elif path == "/api/browser_frame":
-                ok = engine.push_browser_frame(raw_body)
+                try:
+                    seq = int(self.headers.get("X-Seq", "0") or "0")
+                except ValueError:
+                    seq = 0
+                ok = engine.push_browser_frame(raw_body, seq=seq)
                 self._send_json({"ok": ok})
             elif path == "/api/upload":
                 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
