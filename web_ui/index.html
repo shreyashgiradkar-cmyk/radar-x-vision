@@ -1158,36 +1158,74 @@
     let bCamVideo = null;
     let bCamCanvas = null;
     let bCamBusy = false;
+    let bCamDeviceIdx = -1;
 
     function stopBrowserCam() {
       if (bCamTimer) { clearInterval(bCamTimer); bCamTimer = null; }
       if (bCamStream) { bCamStream.getTracks().forEach(t => t.stop()); bCamStream = null; }
+      if (bCamVideo) { bCamVideo.srcObject = null; }
       bCamBusy = false;
     }
 
-    async function startBrowserCam() {
+    async function startBrowserCam(preferPhoneOrCycle = false) {
       if (IS_VIEW_ONLY) return;
+      const box = document.getElementById('messageBox');
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        const box = document.getElementById('messageBox');
         box.classList.add('error');
         box.innerText = 'Browser Camera requires HTTPS (https://...) or localhost.';
         return;
       }
       stopBrowserCam();
       try {
-        bCamStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
-          audio: false,
-        });
+        // Request permission first if labels are empty so DroidCam / back cameras appear
+        let devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+        if (!devs.length || !devs.some(d => d.label)) {
+          const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+          probe.getTracks().forEach(t => t.stop());
+        }
+
+        let chosen = null;
+        if (devs.length) {
+          if (bCamDeviceIdx < 0) {
+            const pref = preferPhoneOrCycle ? devs.findIndex(d => /droidcam|iriun|ivcam|back|rear|environment/i.test(d.label)) : -1;
+            bCamDeviceIdx = pref >= 0 ? pref : 0;
+          } else {
+            bCamDeviceIdx = (bCamDeviceIdx + 1) % devs.length;
+          }
+          chosen = devs[bCamDeviceIdx];
+        }
+
+        const constraints = chosen && chosen.deviceId
+          ? { video: { deviceId: { exact: chosen.deviceId }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }
+          : { video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false };
+
+        try {
+          bCamStream = await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (e) {
+          bCamStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+
         if (!bCamVideo) {
           bCamVideo = document.createElement('video');
+          bCamVideo.setAttribute('autoplay', '');
+          bCamVideo.setAttribute('playsinline', '');
           bCamVideo.playsInline = true;
           bCamVideo.muted = true;
+          bCamVideo.style.cssText = 'position:fixed;width:2px;height:2px;opacity:0.001;pointer-events:none;bottom:0;right:0;';
+          document.body.appendChild(bCamVideo);
           bCamCanvas = document.createElement('canvas');
         }
         bCamVideo.srcObject = bCamStream;
         await bCamVideo.play();
         await setSource('browser-cam');
+
+        const trackLabel = (bCamStream.getVideoTracks()[0] && bCamStream.getVideoTracks()[0].label) || (chosen && chosen.label) || 'Device Camera';
+        const shortLabel = trackLabel.length > 22 ? trackLabel.slice(0, 22) + '...' : trackLabel;
+        const bBtn = document.querySelector('[data-src="browser-cam"]');
+        if (bBtn) bBtn.innerText = `📷 ${shortLabel} (${(bCamDeviceIdx >= 0 ? bCamDeviceIdx + 1 : 1)}/${Math.max(1, devs.length)})`;
+        box.classList.remove('error');
+        box.innerText = `Live camera active: ${trackLabel}. Click the camera button again to switch cameras (DroidCam / Default Cam).`;
 
         bCamTimer = setInterval(() => {
           if (!bCamStream || bCamBusy || !bCamVideo.videoWidth) return;
@@ -1208,32 +1246,41 @@
             } catch (e) {}
             bCamBusy = false;
           }, 'image/jpeg', 0.72);
-        }, 95);
+        }, 100);
       } catch (err) {
-        const box = document.getElementById('messageBox');
         box.classList.add('error');
         box.innerText = 'Camera access denied or unavailable: ' + err.message;
       }
     }
 
     async function connectWebcam() {
+      let serverCams = [];
       try {
         const r = await fetch('/api/cameras');
         const data = await r.json();
-        const cams = (data.cameras && data.cameras.length) ? data.cameras : [0, 1];
-        const pos = cams.indexOf(webcamIdx);
-        webcamIdx = pos >= 0 ? cams[(pos + 1) % cams.length] : cams[0];
-      } catch (e) {
-        webcamIdx = webcamIdx === 0 ? 1 : 0;
+        serverCams = data.cameras || [];
+      } catch (e) {}
+
+      // On cloud-hosted website (no server webcam), automatically use browser's local cameras (including DroidCam PC Virtual Cam)
+      if (!serverCams.length) {
+        return startBrowserCam(true);
       }
+
+      const pos = serverCams.indexOf(webcamIdx);
+      webcamIdx = pos >= 0 ? serverCams[(pos + 1) % serverCams.length] : serverCams[0];
       const btn = document.querySelector('[data-src="webcam:0"]');
       if (btn) btn.innerText = `Phone Cam (${webcamIdx})`;
       setSource(`webcam:${webcamIdx}`);
     }
 
-    function connectUrl() {
+    async function connectUrl() {
       const u = document.getElementById('streamUrl').value.trim();
-      if (u) sendCtrl({ action: 'set_source', source: u });
+      if (!u) return;
+      const res = await sendCtrl({ action: 'set_source', source: u });
+      if (res && res.ok === false && location.protocol === 'https:' && /^http:\/\/(10\.|192\.168\.|172\.)/.test(u)) {
+        document.getElementById('messageBox').innerText =
+          `Cloud website cannot directly open private Wi-Fi IP (${u}). Run DroidCam Client on your PC and click "Phone Cam", or use http://127.0.0.1:8080/ locally.`;
+      }
     }
 
     function exportCsv() {
