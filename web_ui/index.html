@@ -1374,15 +1374,16 @@
       const modal = document.getElementById('bigModal');
       const img = document.getElementById('bigModalImg');
       const title = document.getElementById('bigModalTitle');
+      const hdQs = IS_VIEW_ONLY ? '?view=1&hd=1' : '?hd=1';
       // Pause small duplicate stream while expanded so browser decodes cleanly with zero lag
       document.getElementById('rawStream').src = '';
       document.getElementById('hudStream').src = '';
       if (which === 'raw') {
         title.innerText = 'ORIGINAL VIDEO — LIVE INPUT (FULL VIEW)';
-        img.src = '/stream/raw' + STREAM_QS;
+        img.src = '/stream/raw' + hdQs;
       } else {
         title.innerText = 'PROCESSED VIDEO — EO-IR SEEKER & KALMAN TRACKING (FULL VIEW)';
-        img.src = '/stream/hud' + STREAM_QS;
+        img.src = '/stream/hud' + hdQs;
       }
       modal.classList.add('open');
     }

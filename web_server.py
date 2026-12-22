@@ -242,6 +242,8 @@ class RadarEngine:
         init_grace = time.monotonic() + 3.0
         self._raw_active_until: float = init_grace
         self._hud_active_until: float = init_grace
+        self._raw_hd_until: float = 0.0
+        self._hud_hd_until: float = 0.0
         self._mask_active_until: float = 0.0
         self._mpl_active_until: float = 0.0
         self._live_frame_lock = threading.Lock()
@@ -252,7 +254,9 @@ class RadarEngine:
         # Latest encoded JPEG buffers
         placeholder = np.full((self.cfg.frame_height, self.cfg.frame_width, 3), (8, 14, 24), dtype=np.uint8)
         self._raw_jpg: bytes = _encode_jpeg(placeholder)
+        self._raw_hd_jpg: bytes = self._raw_jpg
         self._hud_jpg: bytes = _encode_jpeg(placeholder)
+        self._hud_hd_jpg: bytes = self._hud_jpg
         self._mask_jpg: bytes = _encode_jpeg(placeholder)
         self._mpl_jpg: bytes = _encode_jpeg(self.radar_plotter.render([], None, (self.cfg.frame_height, self.cfg.frame_width), force=True))
         self._latest_state: Dict[str, Any] = self._build_state_dict([], None, (self.cfg.frame_height, self.cfg.frame_width))
@@ -687,13 +691,21 @@ class RadarEngine:
             prop_frame, frame = _fit_aspect(raw_frame, self.cfg.frame_width, self.cfg.frame_height)
 
             raw_jpg = None
+            raw_hd_jpg = None
             if now < self._raw_active_until:
-                if rw_raw > 640:
-                    s_raw = 640.0 / float(rw_raw)
-                    raw_send = cv2.resize(raw_frame, (640, max(16, int(rh_raw * s_raw))), interpolation=cv2.INTER_AREA)
+                if rw_raw > 480:
+                    s_raw = 480.0 / float(rw_raw)
+                    raw_send = cv2.resize(raw_frame, (480, max(16, int(rh_raw * s_raw))), interpolation=cv2.INTER_AREA)
                 else:
                     raw_send = raw_frame
-                raw_jpg = _encode_jpeg(raw_send, quality=68)
+                raw_jpg = _encode_jpeg(raw_send, quality=58)
+            if now < self._raw_hd_until:
+                if rw_raw > 960:
+                    s_hd = 960.0 / float(rw_raw)
+                    raw_hd = cv2.resize(raw_frame, (960, max(16, int(rh_raw * s_hd))), interpolation=cv2.INTER_AREA)
+                else:
+                    raw_hd = raw_frame
+                raw_hd_jpg = _encode_jpeg(raw_hd, quality=74)
 
             dt_wall = max(1e-3, now - prev_t)
             prev_t = now
@@ -708,7 +720,8 @@ class RadarEngine:
             self._frame_idx += 1
 
             hud_jpg = None
-            if now < self._hud_active_until:
+            hud_hd_jpg = None
+            if now < self._hud_active_until or now < self._hud_hd_until:
                 hud_frame = self.hud_renderer.render(
                     raw_frame=frame,
                     tracks=tracks,
@@ -717,7 +730,11 @@ class RadarEngine:
                     source_label=self._source_label,
                     yolo_status=self.detector.yolo_status,
                 )
-                hud_jpg = _encode_jpeg(hud_frame, quality=70)
+                if now < self._hud_active_until:
+                    hud_sd = cv2.resize(hud_frame, (854, 480), interpolation=cv2.INTER_AREA)
+                    hud_jpg = _encode_jpeg(hud_sd, quality=62)
+                if now < self._hud_hd_until:
+                    hud_hd_jpg = _encode_jpeg(hud_frame, quality=74)
 
             # Encode Motion Mask and Matplotlib streams only when a viewer tab is active (saves CPU)
             mask_jpg = None
@@ -756,8 +773,12 @@ class RadarEngine:
             with self._state_lock:
                 if raw_jpg is not None:
                     self._raw_jpg = raw_jpg
+                if raw_hd_jpg is not None:
+                    self._raw_hd_jpg = raw_hd_jpg
                 if hud_jpg is not None:
                     self._hud_jpg = hud_jpg
+                if hud_hd_jpg is not None:
+                    self._hud_hd_jpg = hud_hd_jpg
                 if mask_jpg is not None:
                     self._mask_jpg = mask_jpg
                 if mpl_jpg is not None:
@@ -956,12 +977,15 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
                 self.request.settimeout(4.0)
             except Exception:
                 pass
-            is_remote = (
-                self.client_address[0] not in ("127.0.0.1", "::1")
-                or "X-Forwarded-For" in self.headers
-                or "view=1" in self.path
-            )
-            min_interval = 0.095 if is_remote else 0.0
+            use_hd = "hd=1" in self.path
+            target_attr = attr_name
+            if use_hd and attr_name == "_hud_jpg":
+                target_attr = "_hud_hd_jpg"
+            elif use_hd and attr_name == "_raw_jpg":
+                target_attr = "_raw_hd_jpg"
+
+            # Only throttle optional ?view=1 viewers; give full interactive website full FPS
+            min_interval = 0.085 if "view=1" in self.path else 0.0
             last_sent_key = None
             last_send_t = 0.0
             boot_frame_sent = False
@@ -983,22 +1007,26 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
                         time.sleep(0.1)
                         continue
                     now_s = time.monotonic()
-                    if attr_name == "_raw_jpg":
+                    if target_attr == "_raw_jpg":
                         engine._raw_active_until = now_s + 2.0
-                    elif attr_name == "_hud_jpg":
+                    elif target_attr == "_raw_hd_jpg":
+                        engine._raw_hd_until = now_s + 2.0
+                    elif target_attr == "_hud_jpg":
                         engine._hud_active_until = now_s + 2.0
-                    elif attr_name == "_mask_jpg":
+                    elif target_attr == "_hud_hd_jpg":
+                        engine._hud_hd_until = now_s + 2.0
+                    elif target_attr == "_mask_jpg":
                         engine._mask_active_until = now_s + 2.0
-                    elif attr_name == "_mpl_jpg":
+                    elif target_attr == "_mpl_jpg":
                         engine._mpl_active_until = now_s + 2.0
                     if min_interval > 0.0 and (now_s - last_send_t) < min_interval and last_sent_key is not None:
-                        time.sleep(0.025)
+                        time.sleep(0.015)
                         continue
                     with engine._state_lock:
                         cur_key = (engine._source_key, engine._frame_idx)
-                        jpg = getattr(engine, attr_name)
+                        jpg = getattr(engine, target_attr)
                     if cur_key == last_sent_key and last_sent_key is not None:
-                        time.sleep(0.02)
+                        time.sleep(0.012)
                         continue
                     last_sent_key = cur_key
                     last_send_t = now_s
@@ -1010,7 +1038,7 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
                         + b"\r\n"
                     )
                     self.wfile.flush()
-                    time.sleep(0.02)
+                    time.sleep(0.01)
             except (OSError, TimeoutError, BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 return
 
