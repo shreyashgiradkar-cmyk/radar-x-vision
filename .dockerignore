@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.ultralytics/
+uploads/
+verify_*.png
+test_*.png
+demo_f150.png
+radar_x_vision_demo.mp4
+radar_x_vision_multi_demo.mp4

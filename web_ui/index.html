@@ -1,0 +1,1767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RADAR-X VISION — Live Multi-Drone Radar &amp; Kalman Predictor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <style>
+    :root {
+      --bg-page: #030813;
+      --bg-panel: #081426;
+      --bg-card: #06101f;
+      --bg-canvas: #01050c;
+      --border: #153149;
+      --green: #00ff66;
+      --cyan: #00eaff;
+      --red: #ff4055;
+      --amber: #ffb020;
+      --text: #e9f5ff;
+      --muted: #86a1b7;
+      --font-display: 'Space Grotesk', 'Segoe UI', sans-serif;
+      --font-body: 'Inter', 'Segoe UI', sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg-page);
+      color: var(--text);
+      font-family: var(--font-body);
+      min-height: 100vh;
+    }
+
+    /* Top Disclaimer Banner */
+    .top-banner {
+      background: #062118;
+      border-bottom: 1px solid #144b38;
+      color: var(--green);
+      font-family: var(--font-display);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      text-align: center;
+      padding: 6px 14px;
+    }
+
+    /* Sticky Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      height: 62px;
+      padding: 0 22px;
+      background: rgba(5, 12, 25, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+    }
+
+    .logo span { color: var(--green); }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .status-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-display);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .led {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #556a7d;
+    }
+
+    .led.active {
+      background: var(--green);
+      box-shadow: 0 0 10px var(--green);
+      animation: pulse 1.5s infinite;
+    }
+
+    .led.locked {
+      background: var(--red);
+      box-shadow: 0 0 10px var(--red);
+      animation: pulse 0.9s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    /* 3-Column Layout matching reference base frame */
+    .grid-main {
+      max-width: 1760px;
+      margin: 0 auto;
+      padding: 16px;
+      display: grid;
+      grid-template-columns: 270px minmax(430px, 1fr) 390px;
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 1200px) {
+      .grid-main { grid-template-columns: 270px 1fr; }
+      .panel-right { grid-column: 1 / -1; }
+    }
+
+    @media (max-width: 800px) {
+      .grid-main { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .panel-head h2 {
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+      color: var(--cyan);
+    }
+
+    .panel-head .state-tag {
+      font-family: var(--font-display);
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--cyan);
+    }
+
+    /* Upload Dropzone */
+    .dropzone {
+      border: 1.5px dashed #226079;
+      background: #050e1b;
+      border-radius: 10px;
+      padding: 14px 10px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      margin-bottom: 10px;
+    }
+
+    .dropzone:hover, .dropzone.drag {
+      border-color: var(--green);
+      background: rgba(0, 255, 102, 0.05);
+    }
+
+    .dropzone .dz-title {
+      color: var(--green);
+      font-family: var(--font-display);
+      font-size: 13px;
+      font-weight: 600;
+      margin: 4px 0;
+    }
+
+    .dropzone .dz-sub {
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.4;
+    }
+
+    /* Buttons */
+    .btn {
+      font-family: var(--font-display);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      cursor: pointer;
+      transition: transform 0.15s, border-color 0.15s, background 0.15s;
+    }
+
+    .btn:hover { transform: translateY(-1px); border-color: var(--cyan); }
+    .btn-green { background: var(--green); border-color: var(--green); color: #02180b; }
+    .btn-cyan { border-color: #1f6a82; color: var(--cyan); }
+    .btn-red { border-color: #6b2434; color: var(--red); }
+    .btn.active { background: #062016; border-color: var(--green); color: var(--green); }
+
+    .btn-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .src-pills {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+
+    .src-pills .btn { font-size: 11px; padding: 6px 6px; }
+
+    .url-row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    /* Sliders & Inputs */
+    .ctrl-block { margin-bottom: 11px; }
+
+    .ctrl-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+
+    .ctrl-label output {
+      font-family: var(--font-display);
+      font-weight: 700;
+      color: var(--green);
+      font-size: 12px;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--green);
+      cursor: pointer;
+    }
+
+    input[type="number"], input[type="text"], select {
+      width: 100%;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-family: var(--font-display);
+      font-size: 12.5px;
+      padding: 7px 10px;
+      outline: none;
+    }
+
+    input[type="number"]:focus, input[type="text"]:focus, select:focus {
+      border-color: var(--cyan);
+    }
+
+    .seg-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+      margin-bottom: 10px;
+    }
+
+    .seg-3 .btn { font-size: 10.5px; padding: 6px 4px; }
+
+    .chk-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text);
+      margin: 7px 0;
+      cursor: pointer;
+    }
+
+    .chk-row input { accent-color: var(--green); cursor: pointer; }
+
+    .meta-grid {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .meta-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    .meta-card small {
+      display: block;
+      font-family: var(--font-display);
+      font-size: 9.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+
+    .meta-card strong {
+      display: block;
+      margin-top: 3px;
+      font-family: var(--font-display);
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    /* Center Video Monitoring */
+    .dual-videos {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    .video-card {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      transition: border-color 0.15s;
+    }
+
+    .video-card:hover {
+      border-color: var(--cyan);
+    }
+
+    .video-card-head {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 10px;
+      font-family: var(--font-display);
+      font-size: 10.5px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .video-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: var(--bg-canvas);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: zoom-in;
+    }
+
+    #rawFrameWrap {
+      aspect-ratio: auto;
+      max-height: 520px;
+      margin: 0 auto;
+    }
+
+    /* Fullscreen Big View Modal */
+    .big-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      background: rgba(2, 6, 15, 0.92);
+      backdrop-filter: blur(8px);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+
+    .big-modal.open { display: flex; }
+
+    .big-modal-bar {
+      width: min(94vw, 1500px);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-family: var(--font-display);
+      font-size: 13px;
+      letter-spacing: 0.1em;
+      color: var(--cyan);
+      text-transform: uppercase;
+    }
+
+    .big-modal img {
+      max-width: 94vw;
+      max-height: 85vh;
+      object-fit: contain;
+      border: 1px solid var(--cyan);
+      border-radius: 10px;
+      background: #01050c;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75);
+    }
+
+    .video-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    #roiOverlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      cursor: crosshair;
+      background: rgba(0, 234, 255, 0.06);
+    }
+
+    #roiOverlay.active { display: block; }
+
+    #roiBoxPreview {
+      position: absolute;
+      border: 2px dashed var(--green);
+      background: rgba(0, 255, 102, 0.14);
+      display: none;
+      pointer-events: none;
+    }
+
+    .scrubber-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 12px 0;
+    }
+
+    .scrubber-row span {
+      font-family: var(--font-display);
+      font-size: 12px;
+      color: var(--cyan);
+      white-space: nowrap;
+    }
+
+    .guidance-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--cyan);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .guidance-box.error {
+      border-left-color: var(--red);
+      color: #ffb8c0;
+    }
+
+    .live-telemetry-strip {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    @media (max-width: 900px) {
+      .live-telemetry-strip { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .mini-kpi {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    .mini-kpi small {
+      display: block;
+      font-family: var(--font-display);
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .mini-kpi strong {
+      display: block;
+      margin-top: 3px;
+      font-family: var(--font-display);
+      font-size: 13px;
+      color: var(--cyan);
+    }
+
+    /* Right Radar Panel */
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .tab {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-family: var(--font-display);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 8px 4px;
+      cursor: pointer;
+      text-align: center;
+    }
+
+    .tab.active {
+      background: #062016;
+      border-color: var(--green);
+      color: var(--green);
+    }
+
+    .scope {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .scope canvas, .scope img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+    }
+
+    .target-detail {
+      margin-top: 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    /* Bottom Full-Width Dashboard */
+    .panel-bottom {
+      grid-column: 1 / -1;
+    }
+
+    .dash-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .metrics-6 {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    @media (max-width: 1200px) { .metrics-6 { grid-template-columns: repeat(3, 1fr); } }
+    @media (max-width: 480px) { .metrics-6 { grid-template-columns: repeat(2, 1fr); } }
+
+    .metric-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    .metric-card small {
+      display: block;
+      font-family: var(--font-display);
+      font-size: 10px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .metric-card strong {
+      display: block;
+      margin-top: 4px;
+      font-family: var(--font-display);
+      font-size: 20px;
+      color: var(--cyan);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    th {
+      text-align: left;
+      font-family: var(--font-display);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    td {
+      padding: 8px 10px;
+      border-bottom: 1px solid rgba(21, 49, 73, 0.55);
+    }
+
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: rgba(0, 234, 255, 0.06); }
+    tbody tr.selected { background: rgba(0, 255, 102, 0.11); }
+
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: var(--font-display);
+      font-size: 10.5px;
+      font-weight: 700;
+      background: rgba(0, 255, 102, 0.14);
+      color: var(--green);
+      border: 1px solid rgba(0, 255, 102, 0.4);
+    }
+
+    .pill.high {
+      background: rgba(255, 64, 85, 0.16);
+      color: var(--red);
+      border-color: rgba(255, 64, 85, 0.5);
+    }
+
+    .mini-kpi.high-alert {
+      border-color: var(--red);
+      box-shadow: 0 0 16px rgba(255, 64, 85, 0.38);
+      background: rgba(255, 64, 85, 0.08);
+    }
+
+    .view-only-lock .host-only {
+      opacity: 0.48;
+      pointer-events: none;
+    }
+
+    .share-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 950;
+      background: rgba(2, 6, 14, 0.86);
+      backdrop-filter: blur(8px);
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+
+    .share-modal.open { display: flex; }
+
+    .share-box {
+      width: min(560px, 100%);
+      background: var(--bg-panel);
+      border: 1px solid var(--cyan);
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65);
+    }
+
+    .share-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-top: 10px;
+    }
+
+    .share-card h4 {
+      font-family: var(--font-display);
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--green);
+      margin-bottom: 6px;
+    }
+
+    .share-url-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      margin-top: 6px;
+    }
+
+    .share-url-row input {
+      flex: 1;
+      background: #020813;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--cyan);
+      padding: 8px 10px;
+      font-size: 12.5px;
+      font-family: var(--font-display);
+    }
+
+    footer {
+      text-align: center;
+      padding: 14px;
+      font-size: 11px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      background: #040914;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="top-banner">
+    VIDEO-BASED SIMULATED RADAR · LIVE YOLOv8 + 6-STATE OPENCV KALMAN + MATPLOTLIB ENGINE
+  </div>
+
+  <header>
+    <div class="logo">
+      <svg width="32" height="32" viewBox="0 0 36 36" fill="none">
+        <circle cx="18" cy="18" r="15" stroke="#00ff66" stroke-width="1.6" />
+        <circle cx="18" cy="18" r="9" stroke="#00ff66" stroke-width="1" stroke-dasharray="2 2" opacity="0.6" />
+        <line x1="18" y1="18" x2="29" y2="9" stroke="#00ff66" stroke-width="1.8" />
+        <circle cx="24" cy="12" r="2.5" fill="#00eaff" />
+      </svg>
+      <div>RADAR-X <span>VISION</span></div>
+    </div>
+
+    <div class="header-actions">
+      <span class="state-tag" id="viewModeBadge" style="display:none; color:var(--amber); border-color:var(--amber);">GROUP VIEW-ONLY</span>
+      <button class="btn btn-cyan host-only" id="shareBtn" onclick="openShareModal()">🔗 Share Group</button>
+      <button class="btn host-only" id="soundBtn" title="Chirp once when any target Threat/Prob reaches HIGH" onclick="sendCtrl({action:'toggle_sound'})">🔊 High-Threat Buzzer: ON</button>
+      <div class="status-wrap">
+        <span class="led active" id="led"></span>
+        <span id="systemStatus">Active · Live Tracking</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="grid-main">
+    <!-- LEFT COLUMN: CONTROL PANEL -->
+    <section class="panel host-only" id="controlPanel">
+      <div class="panel-head">
+        <h2>Control Panel</h2>
+        <span class="state-tag" id="yoloBadge">YOLO</span>
+      </div>
+
+      <div class="dropzone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+        <div class="dz-title">↑ Upload Video</div>
+        <div class="dz-sub">MP4, WebM, MOV or AVI<br />Click or drop a file</div>
+        <input type="file" id="fileInput" accept="video/*" hidden />
+      </div>
+
+      <div class="src-pills">
+        <button class="btn active" data-src="demo-multi" onclick="setSource('demo-multi')">3-Drone Swarm</button>
+        <button class="btn" data-src="user-video" onclick="setSource('user-video')">Generated Drone</button>
+        <button class="btn" data-src="demo" onclick="setSource('demo')">Single Demo</button>
+        <button class="btn" data-src="webcam:0" onclick="connectWebcam()">Phone Cam</button>
+        <button class="btn btn-cyan" style="grid-column: 1 / -1;" data-src="browser-cam" onclick="startBrowserCam()">📷 Use My Device Camera (Browser)</button>
+      </div>
+
+      <div class="url-row">
+        <input type="text" id="streamUrl" placeholder="http://10.144.x.x:4747/video" />
+        <button class="btn btn-cyan" onclick="connectUrl()">Go</button>
+      </div>
+
+      <div class="btn-grid-2">
+        <button class="btn btn-green" id="startBtn" onclick="sendCtrl({action:'start'})">Start</button>
+        <button class="btn btn-cyan" id="pauseBtn" onclick="sendCtrl({action:'pause'})">Pause</button>
+        <button class="btn btn-cyan" id="restartBtn" onclick="sendCtrl({action:'restart'})">Restart</button>
+        <button class="btn btn-red" id="stopBtn" onclick="sendCtrl({action:'stop'})">Stop</button>
+      </div>
+
+      <div class="ctrl-block">
+        <div class="ctrl-label"><span>Minimum object area</span><output id="outMinArea">120</output></div>
+        <input type="range" id="minArea" min="40" max="4000" step="20" value="120" />
+      </div>
+
+      <div class="ctrl-block">
+        <div class="ctrl-label"><span>YOLO confidence</span><output id="outYoloConf">0.15</output></div>
+        <input type="range" id="yoloConf" min="0.08" max="0.75" step="0.02" value="0.15" />
+      </div>
+
+      <div class="ctrl-block">
+        <div class="ctrl-label"><span>Prediction horizon (s)</span><output id="outHorizon">2.5</output></div>
+        <input type="range" id="horizonS" min="1.0" max="4.5" step="0.5" value="2.5" />
+      </div>
+
+      <div class="ctrl-block">
+        <div class="ctrl-label"><span>Motion sensitivity</span><output id="outSens">48</output></div>
+        <input type="range" id="sensitivity" min="12" max="85" step="1" value="48" />
+      </div>
+
+      <div class="ctrl-block">
+        <div class="ctrl-label"><span>Radar range (m)</span><output id="outRange">250</output></div>
+        <input type="range" id="radarRange" min="100" max="500" step="10" value="250" />
+      </div>
+
+      <div class="ctrl-block">
+        <div class="ctrl-label"><span>Calibration in metres per pixel</span></div>
+        <input type="number" id="metresPerPixel" min="0" step="0.001" value="0" />
+      </div>
+
+      <div class="ctrl-label" style="margin-top:8px;"><span>Detector &amp; EO/IR Sensor Mode</span></div>
+      <div class="seg-3" id="detectorSeg">
+        <button class="btn active" onclick="sendCtrl({detector_mode:'HYBRID'})">HYBRID</button>
+        <button class="btn" onclick="sendCtrl({detector_mode:'YOLO'})">YOLO</button>
+        <button class="btn" onclick="sendCtrl({detector_mode:'MOTION'})">MOTION</button>
+      </div>
+      <div class="seg-3" id="sensorSeg">
+        <button class="btn active" onclick="sendCtrl({sensor_mode:'BLACK-HOT'})">BLACK-HOT</button>
+        <button class="btn" onclick="sendCtrl({sensor_mode:'WHITE-HOT'})">WHITE-HOT</button>
+        <button class="btn" onclick="sendCtrl({sensor_mode:'COLOR EO'})">COLOR EO</button>
+      </div>
+
+      <div class="btn-grid-2" style="margin-top:6px;">
+        <button class="btn btn-cyan" id="roiBtn" onclick="toggleRoiDraw()">Projector ROI</button>
+        <button class="btn" onclick="sendCtrl({action:'clear_roi'})">Clear ROI</button>
+      </div>
+
+      <label class="chk-row"><input type="checkbox" id="showTrails" checked /> Show movement trails</label>
+      <label class="chk-row"><input type="checkbox" id="showPred" checked /> Show Kalman predicted path</label>
+      <label class="chk-row"><input type="checkbox" id="radarSweep" checked /> Animate radar sweep</label>
+
+      <div class="meta-grid">
+        <div class="meta-card"><small>Estimated FPS</small><strong id="videoFps">24.0</strong></div>
+        <div class="meta-card"><small>Resolution</small><strong id="resolution">1280×720</strong></div>
+        <div class="meta-card"><small>Frame count</small><strong id="frameCount">0</strong></div>
+        <div class="meta-card"><small>Kalman Error</small><strong id="kalmanMeta">0.0 px</strong></div>
+      </div>
+    </section>
+
+    <!-- CENTER COLUMN: VIDEO MONITORING -->
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Video Monitoring</h2>
+        <span class="state-tag" id="processingLabel">TRACKING</span>
+      </div>
+
+      <div class="dual-videos">
+        <div class="video-card">
+          <div class="video-card-head"><span>Original Video (Top)</span><span id="rawResTag">Input · Click to Enlarge</span></div>
+          <div class="video-frame" id="rawFrameWrap" onclick="openBigView('raw')">
+            <img id="rawStream" src="/stream/raw" alt="Original Input Feed" />
+          </div>
+        </div>
+
+        <div class="video-card">
+          <div class="video-card-head"><span>Processed Video (Bottom)</span><span>EO-IR Tracking · Click to Enlarge</span></div>
+          <div class="video-frame" id="hudFrameWrap" onclick="openBigView('hud')">
+            <img id="hudStream" src="/stream/hud" alt="Processed Tracking Feed" />
+            <div id="roiOverlay"><div id="roiBoxPreview"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="scrubber-row">
+        <input type="range" id="seekBar" min="0" max="1000" value="0" disabled />
+        <span id="timeLabel">FRAME 0</span>
+      </div>
+
+      <div class="guidance-box" id="messageBox">
+        Live YOLOv8 + 6-state OpenCV Kalman Filter active. Red square outlines indicate confirmed drones; cyan dashed arcs show predicted trajectory. Click <b>Projector ROI</b> to crop a projector screen, or click any row below to lock target.
+      </div>
+
+      <div class="live-telemetry-strip">
+        <div class="mini-kpi"><small>Threat / Score</small><strong id="miniThreat">STANDBY</strong></div>
+        <div class="mini-kpi"><small>Maneuver &amp; G-Load</small><strong id="miniManeuver">---</strong></div>
+        <div class="mini-kpi"><small>TTCA / Path Prob</small><strong id="miniTtca">---</strong></div>
+        <div class="mini-kpi"><small>Swarm Status</small><strong id="miniSwarm">CLEAR</strong></div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: RADAR AND TARGET HISTORY -->
+    <section class="panel panel-right">
+      <div class="panel-head">
+        <h2>Radar and Target History</h2>
+        <button class="btn btn-red" style="padding:4px 8px; font-size:11px;" onclick="sendCtrl({action:'next_target'})">Next [N]</button>
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" id="tabRadar" onclick="switchRightTab('radar')">Radar</button>
+        <button class="tab" id="tabHistory" onclick="switchRightTab('history')">Selected Target</button>
+        <button class="tab" id="tabMask" onclick="switchRightTab('mask')">Motion Mask</button>
+        <button class="tab" id="tabMpl" onclick="switchRightTab('mpl')">Matplotlib</button>
+      </div>
+
+      <div class="scope">
+        <canvas id="radarCanvas" width="600" height="600"></canvas>
+        <canvas id="historyCanvas" width="600" height="600" style="display:none;"></canvas>
+        <img id="maskImg" alt="Foreground Motion Mask" style="display:none;" />
+        <img id="mplImg" alt="Matplotlib Radar Scope" style="display:none;" />
+      </div>
+
+      <div class="target-detail" id="targetDetail">
+        Select a target in the table to view its individual tracking information, Kalman prediction waypoints, and maneuver telemetry.
+      </div>
+    </section>
+
+    <!-- BOTTOM FULL-WIDTH: TARGET INFORMATION DASHBOARD -->
+    <section class="panel panel-bottom">
+      <div class="dash-head">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <h2 style="font-family:var(--font-display); font-size:12px; letter-spacing:0.13em; text-transform:uppercase; color:var(--cyan);">Target Information Dashboard</h2>
+          <span class="state-tag" id="frameLabel" style="font-family:var(--font-display); font-size:11px; color:var(--muted);">FRAME 0</span>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-cyan" onclick="sendCtrl({action:'reset_tracks'})">Clear Tracking Data</button>
+          <button class="btn btn-cyan" onclick="exportCsv()">Export Targets CSV</button>
+        </div>
+      </div>
+
+      <div class="metrics-6">
+        <div class="metric-card"><small>Total targets</small><strong id="totalTargets" style="color:var(--green);">0</strong></div>
+        <div class="metric-card"><small>Active targets</small><strong id="activeTargets">0</strong></div>
+        <div class="metric-card"><small>Lost targets</small><strong id="lostTargets" style="color:var(--red);">0</strong></div>
+        <div class="metric-card"><small>Average speed</small><strong id="averageSpeed">0.0 km/h</strong></div>
+        <div class="metric-card"><small>Processing FPS</small><strong id="processingFps" style="color:var(--green);">0.0</strong></div>
+        <div class="metric-card"><small>Tracking status</small><strong id="trackingStatus">IDLE</strong></div>
+      </div>
+
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Target ID</th>
+              <th>X Position</th>
+              <th>Y Position</th>
+              <th>Speed</th>
+              <th>Direction</th>
+              <th>Range</th>
+              <th>Threat / Prob</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="targetTableBody">
+            <tr><td colspan="8" style="text-align:center; color:var(--muted);">No targets detected</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    RADAR-X Vision · Live YOLOv8 + OpenCV Kalman + Matplotlib Multi-Drone Radar Simulator · Simulated measurements are not suitable for operational use
+  </footer>
+
+  <!-- Fullscreen Big View Lightbox Modal -->
+  <div class="big-modal" id="bigModal" onclick="if (event.target === this) closeBigView()">
+    <div class="big-modal-bar">
+      <span id="bigModalTitle">LIVE VIDEO VIEW</span>
+      <button class="btn btn-red" onclick="closeBigView()">✕ Close [Esc]</button>
+    </div>
+    <img id="bigModalImg" alt="Expanded Video View" />
+  </div>
+
+  <!-- Group Share Modal (Same Wi-Fi LAN + Public Internet Tunnel) -->
+  <div class="share-modal" id="shareModal" onclick="if (event.target === this) closeShareModal()">
+    <div class="share-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <h3 style="font-family:var(--font-display); font-size:15px; color:var(--cyan); letter-spacing:0.08em; text-transform:uppercase;">Share RADAR-X VISION With Group</h3>
+        <button class="btn btn-red" style="padding:4px 10px;" onclick="closeShareModal()">✕</button>
+      </div>
+      <p style="font-size:12px; color:var(--muted); line-height:1.5;">
+        Anyone opening your link gets full access to control demos, upload drone videos, adjust Kalman/YOLO settings, and use their own device camera.
+      </p>
+
+      <label class="chk-row" style="margin-top:10px; color:var(--text);">
+        <input type="checkbox" id="shareViewOnlyChk" onchange="refreshShareLinks()" />
+        <span><b>Lock Controls (?view=1 View-Only)</b> — optional if you only want viewers to watch</span>
+      </label>
+
+      <div class="share-card">
+        <h4>1. Same Wi-Fi / Mobile Hotspot (Full Interactive Access)</h4>
+        <div style="font-size:11.5px; color:var(--muted);">Open on any phone or laptop connected to the same Wi-Fi/hotspot:</div>
+        <div class="share-url-row">
+          <input type="text" id="lanShareInput" readonly value="Detecting..." />
+          <button class="btn btn-green" onclick="copyShareUrl('lanShareInput', this)">Copy</button>
+          <button class="btn btn-cyan" onclick="shareWhatsApp('lanShareInput')">WhatsApp</button>
+        </div>
+      </div>
+
+      <div class="share-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <h4 style="margin:0;">2. Live Public Link (While This Laptop Runs)</h4>
+          <span class="state-tag" id="publicTunnelBadge">OFF</span>
+        </div>
+        <div style="font-size:11.5px; color:var(--muted); margin-top:4px;">Instant public HTTPS link from your running server (for 24/7 permanent hosting without keeping your laptop on, deploy the project to Railway):</div>
+        <div class="share-url-row">
+          <input type="text" id="pubShareInput" readonly placeholder="Click Generate Public Link..." />
+          <button class="btn btn-green" id="pubCopyBtn" onclick="copyShareUrl('pubShareInput', this)" disabled>Copy</button>
+          <button class="btn btn-cyan" id="pubWaBtn" onclick="shareWhatsApp('pubShareInput')" disabled>WhatsApp</button>
+        </div>
+        <div style="display:flex; gap:8px; margin-top:8px;">
+          <button class="btn btn-cyan" id="startTunnelBtn" onclick="startPublicTunnel()">🌐 Generate Public Link</button>
+          <button class="btn btn-red" id="stopTunnelBtn" onclick="stopPublicTunnel()" style="display:none;">Stop Public Link</button>
+        </div>
+        <div id="tunnelMsg" style="font-size:11px; color:var(--amber); margin-top:6px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const IS_VIEW_ONLY = new URLSearchParams(window.location.search).get('view') === '1';
+    const STREAM_QS = IS_VIEW_ONLY ? '?view=1' : '';
+    if (IS_VIEW_ONLY) {
+      document.body.classList.add('view-only-lock');
+      document.getElementById('viewModeBadge').style.display = 'inline-block';
+      document.getElementById('rawStream').src = '/stream/raw' + STREAM_QS;
+      document.getElementById('hudStream').src = '/stream/hud' + STREAM_QS;
+    }
+
+    let latestShareInfo = null;
+    let sharePollTimer = null;
+
+    async function fetchShareInfo() {
+      try {
+        const r = await fetch('/api/share', { cache: 'no-store' });
+        latestShareInfo = await r.json();
+        refreshShareLinks();
+      } catch (e) {}
+    }
+
+    function openShareModal() {
+      document.getElementById('shareModal').classList.add('open');
+      fetchShareInfo();
+      if (!sharePollTimer) sharePollTimer = setInterval(fetchShareInfo, 1500);
+    }
+
+    function closeShareModal() {
+      document.getElementById('shareModal').classList.remove('open');
+      if (sharePollTimer) { clearInterval(sharePollTimer); sharePollTimer = null; }
+    }
+
+    function refreshShareLinks() {
+      if (!latestShareInfo) return;
+      const viewOnly = document.getElementById('shareViewOnlyChk').checked;
+      document.getElementById('lanShareInput').value = viewOnly ? (latestShareInfo.lan_view_url || latestShareInfo.lan_url) : (latestShareInfo.lan_url || '');
+      const st = latestShareInfo.public_status || 'OFF';
+      document.getElementById('publicTunnelBadge').innerText = st;
+      const pubInput = document.getElementById('pubShareInput');
+      const pubUrl = viewOnly ? latestShareInfo.public_view_url : latestShareInfo.public_url;
+      pubInput.value = pubUrl || '';
+      const hasPub = Boolean(pubUrl);
+      document.getElementById('pubCopyBtn').disabled = !hasPub;
+      document.getElementById('pubWaBtn').disabled = !hasPub;
+      document.getElementById('startTunnelBtn').style.display = (st === 'LIVE' || st === 'STARTING') ? 'none' : 'inline-block';
+      document.getElementById('stopTunnelBtn').style.display = (st === 'LIVE' || st === 'STARTING') ? 'inline-block' : 'none';
+      const msgEl = document.getElementById('tunnelMsg');
+      if (st === 'STARTING') msgEl.innerText = 'Connecting SSH tunnel to localhost.run (~4-8 seconds)...';
+      else if (st === 'LIVE') msgEl.innerText = 'Public link LIVE! Anyone with this link can watch in real time.';
+      else if (latestShareInfo.public_error) msgEl.innerText = latestShareInfo.public_error;
+      else msgEl.innerText = '';
+    }
+
+    async function startPublicTunnel() {
+      document.getElementById('tunnelMsg').innerText = 'Starting public tunnel...';
+      const r = await fetch('/api/share', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'start_tunnel' }),
+      });
+      latestShareInfo = await r.json();
+      refreshShareLinks();
+    }
+
+    async function stopPublicTunnel() {
+      const r = await fetch('/api/share', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'stop_tunnel' }),
+      });
+      latestShareInfo = await r.json();
+      refreshShareLinks();
+    }
+
+    function copyShareUrl(inputId, btn) {
+      const val = document.getElementById(inputId).value;
+      if (!val) return;
+      navigator.clipboard.writeText(val).catch(() => {
+        const el = document.getElementById(inputId);
+        el.select();
+        document.execCommand('copy');
+      });
+      const old = btn.innerText;
+      btn.innerText = 'Copied!';
+      setTimeout(() => { btn.innerText = old; }, 1400);
+    }
+
+    function shareWhatsApp(inputId) {
+      const val = document.getElementById(inputId).value;
+      if (!val) return;
+      const txt = encodeURIComponent(`RADAR-X VISION Live Drone Tracker: ${val}`);
+      window.open(`https://wa.me/?text=${txt}`, '_blank');
+    }
+
+    let latestState = null;
+    let rightTab = 'radar';
+    let sweepRad = 0;
+    let webcamIdx = 0;
+    let roiDrawMode = false;
+    let roiStart = null;
+
+    async function sendCtrl(payload) {
+      if (IS_VIEW_ONLY) return;
+      try {
+        const res = await fetch('/api/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const js = await res.json();
+        const box = document.getElementById('messageBox');
+        if (js && js.ok === false) {
+          box.classList.add('error');
+          box.innerText = js.message || js.error || 'Command failed.';
+        } else {
+          box.classList.remove('error');
+        }
+        return js;
+      } catch (e) {}
+    }
+
+    function setSource(src) {
+      if (src !== 'browser-cam') stopBrowserCam();
+      document.querySelectorAll('[data-src]').forEach(b => b.classList.toggle('active', b.dataset.src === src || (src.startsWith('webcam:') && b.dataset.src === 'webcam:0')));
+      return sendCtrl({ action: 'set_source', source: src });
+    }
+
+    let bCamStream = null;
+    let bCamTimer = null;
+    let bCamVideo = null;
+    let bCamCanvas = null;
+    let bCamBusy = false;
+
+    function stopBrowserCam() {
+      if (bCamTimer) { clearInterval(bCamTimer); bCamTimer = null; }
+      if (bCamStream) { bCamStream.getTracks().forEach(t => t.stop()); bCamStream = null; }
+      bCamBusy = false;
+    }
+
+    async function startBrowserCam() {
+      if (IS_VIEW_ONLY) return;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        const box = document.getElementById('messageBox');
+        box.classList.add('error');
+        box.innerText = 'Browser Camera requires HTTPS (https://...) or localhost.';
+        return;
+      }
+      stopBrowserCam();
+      try {
+        bCamStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false,
+        });
+        if (!bCamVideo) {
+          bCamVideo = document.createElement('video');
+          bCamVideo.playsInline = true;
+          bCamVideo.muted = true;
+          bCamCanvas = document.createElement('canvas');
+        }
+        bCamVideo.srcObject = bCamStream;
+        await bCamVideo.play();
+        await setSource('browser-cam');
+
+        bCamTimer = setInterval(() => {
+          if (!bCamStream || bCamBusy || !bCamVideo.videoWidth) return;
+          const tw = 640;
+          const th = Math.max(180, Math.round((bCamVideo.videoHeight / bCamVideo.videoWidth) * tw));
+          if (bCamCanvas.width !== tw || bCamCanvas.height !== th) {
+            bCamCanvas.width = tw;
+            bCamCanvas.height = th;
+          }
+          const ctx = bCamCanvas.getContext('2d');
+          ctx.drawImage(bCamVideo, 0, 0, tw, th);
+          bCamBusy = true;
+          bCamCanvas.toBlob(async blob => {
+            try {
+              if (blob) {
+                await fetch('/api/browser_frame', { method: 'POST', body: blob });
+              }
+            } catch (e) {}
+            bCamBusy = false;
+          }, 'image/jpeg', 0.72);
+        }, 95);
+      } catch (err) {
+        const box = document.getElementById('messageBox');
+        box.classList.add('error');
+        box.innerText = 'Camera access denied or unavailable: ' + err.message;
+      }
+    }
+
+    async function connectWebcam() {
+      try {
+        const r = await fetch('/api/cameras');
+        const data = await r.json();
+        const cams = (data.cameras && data.cameras.length) ? data.cameras : [0, 1];
+        const pos = cams.indexOf(webcamIdx);
+        webcamIdx = pos >= 0 ? cams[(pos + 1) % cams.length] : cams[0];
+      } catch (e) {
+        webcamIdx = webcamIdx === 0 ? 1 : 0;
+      }
+      const btn = document.querySelector('[data-src="webcam:0"]');
+      if (btn) btn.innerText = `Phone Cam (${webcamIdx})`;
+      setSource(`webcam:${webcamIdx}`);
+    }
+
+    function connectUrl() {
+      const u = document.getElementById('streamUrl').value.trim();
+      if (u) sendCtrl({ action: 'set_source', source: u });
+    }
+
+    function exportCsv() {
+      if (!latestState || !latestState.targets.length && latestState.kpis.total_seen === 0) {
+        const box = document.getElementById('messageBox');
+        box.classList.add('error');
+        box.innerText = 'There is no target information to export yet.';
+        return;
+      }
+      window.location.href = '/api/export.csv';
+    }
+
+    function switchRightTab(tab) {
+      rightTab = tab;
+      document.getElementById('tabRadar').classList.toggle('active', tab === 'radar');
+      document.getElementById('tabHistory').classList.toggle('active', tab === 'history');
+      document.getElementById('tabMask').classList.toggle('active', tab === 'mask');
+      document.getElementById('tabMpl').classList.toggle('active', tab === 'mpl');
+
+      document.getElementById('radarCanvas').style.display = tab === 'radar' ? 'block' : 'none';
+      document.getElementById('historyCanvas').style.display = tab === 'history' ? 'block' : 'none';
+
+      const maskImg = document.getElementById('maskImg');
+      const mplImg = document.getElementById('mplImg');
+      maskImg.style.display = tab === 'mask' ? 'block' : 'none';
+      maskImg.src = tab === 'mask' ? ('/stream/mask' + STREAM_QS) : '';
+      mplImg.style.display = tab === 'mpl' ? 'block' : 'none';
+      mplImg.src = tab === 'mpl' ? ('/stream/matplotlib' + STREAM_QS) : '';
+    }
+
+    // Drag & Drop File Upload
+    const dz = document.getElementById('dropZone');
+    const fi = document.getElementById('fileInput');
+    ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('drag'); }));
+    ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('drag'); }));
+    dz.addEventListener('drop', e => { if (e.dataTransfer.files.length) uploadVideo(e.dataTransfer.files[0]); });
+    fi.addEventListener('change', () => { if (fi.files.length) uploadVideo(fi.files[0]); });
+
+    async function uploadVideo(file) {
+      dz.querySelector('.dz-title').innerText = `Uploading ${file.name}...`;
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        headers: { 'X-Filename': file.name },
+        body: file,
+      });
+      const js = await res.json();
+      dz.querySelector('.dz-title').innerText = js.ok ? `Active: ${file.name}` : 'Upload Failed';
+    }
+
+    // Projector ROI Draw on Processed Video
+    const roiOverlay = document.getElementById('roiOverlay');
+    const roiPreview = document.getElementById('roiBoxPreview');
+    function toggleRoiDraw() {
+      roiDrawMode = !roiDrawMode;
+      roiOverlay.classList.toggle('active', roiDrawMode);
+      document.getElementById('roiBtn').classList.toggle('active', roiDrawMode);
+      roiPreview.style.display = 'none';
+    }
+
+    roiOverlay.addEventListener('mousedown', e => {
+      const r = roiOverlay.getBoundingClientRect();
+      roiStart = { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width, h: r.height };
+      roiPreview.style.display = 'block';
+    });
+
+    roiOverlay.addEventListener('mousemove', e => {
+      if (!roiStart) return;
+      const r = roiOverlay.getBoundingClientRect();
+      const cx = e.clientX - r.left, cy = e.clientY - r.top;
+      roiPreview.style.left = Math.min(roiStart.x, cx) + 'px';
+      roiPreview.style.top = Math.min(roiStart.y, cy) + 'px';
+      roiPreview.style.width = Math.abs(cx - roiStart.x) + 'px';
+      roiPreview.style.height = Math.abs(cy - roiStart.y) + 'px';
+    });
+
+    roiOverlay.addEventListener('mouseup', e => {
+      if (!roiStart) return;
+      const r = roiOverlay.getBoundingClientRect();
+      const cx = e.clientX - r.left, cy = e.clientY - r.top;
+      const x = Math.min(roiStart.x, cx) / r.width;
+      const y = Math.min(roiStart.y, cy) / r.height;
+      const w = Math.abs(cx - roiStart.x) / r.width;
+      const h = Math.abs(cy - roiStart.y) / r.height;
+      roiStart = null;
+      toggleRoiDraw();
+      if (w > 0.05 && h > 0.05) sendCtrl({ action: 'set_roi', roi: [x, y, w, h] });
+    });
+
+    // Live Slider Bindings
+    function bindRange(id, outId, key, fmt) {
+      const el = document.getElementById(id);
+      el.addEventListener('input', () => {
+        document.getElementById(outId).innerText = fmt(el.value);
+        sendCtrl({ [key]: Number(el.value) });
+      });
+    }
+    bindRange('minArea', 'outMinArea', 'min_contour_area', v => v);
+    bindRange('yoloConf', 'outYoloConf', 'yolo_conf', v => Number(v).toFixed(2));
+    bindRange('horizonS', 'outHorizon', 'horizon_s', v => Number(v).toFixed(1));
+    bindRange('sensitivity', 'outSens', 'motion_threshold', v => v);
+    bindRange('radarRange', 'outRange', 'max_radar_range_m', v => v);
+
+    document.getElementById('metresPerPixel').addEventListener('change', e => {
+      sendCtrl({ meters_per_pixel: Number(e.target.value || 0) });
+    });
+
+    const seekBarEl = document.getElementById('seekBar');
+    let seekingNow = false;
+    seekBarEl.addEventListener('input', () => { seekingNow = true; });
+    seekBarEl.addEventListener('change', () => {
+      seekingNow = false;
+      sendCtrl({ action: 'seek', progress: Number(seekBarEl.value) / 1000.0 });
+    });
+
+    // Click any target blip on the Polar Radar to lock onto it
+    document.getElementById('radarCanvas').addEventListener('click', e => {
+      if (!latestState || !latestState.targets.length) return;
+      const c = e.currentTarget;
+      const rect = c.getBoundingClientRect();
+      const clickX = (e.clientX - rect.left) * (c.width / rect.width);
+      const clickY = (e.clientY - rect.top) * (c.height / rect.height);
+      const cx = c.width / 2, cy = c.height / 2, R = c.width * 0.43;
+      const maxR = latestState.tuning.max_radar_range_m || 250;
+      let bestId = null, bestDist = 42;
+      latestState.targets.forEach(t => {
+        const th = (t.azimuth_deg * Math.PI) / 180 - Math.PI / 2;
+        const rr = Math.min(R * 0.96, (t.range_m / maxR) * R);
+        const px = cx + rr * Math.cos(th);
+        const py = cy + rr * Math.sin(th);
+        const d = Math.hypot(clickX - px, clickY - py);
+        if (d < bestDist) { bestDist = d; bestId = t.id; }
+      });
+      if (bestId !== null) sendCtrl({ action: 'select_target', track_id: bestId });
+    });
+
+    function openBigView(which) {
+      if (roiDrawMode) return;
+      const modal = document.getElementById('bigModal');
+      const img = document.getElementById('bigModalImg');
+      const title = document.getElementById('bigModalTitle');
+      // Pause small duplicate stream while expanded so browser decodes cleanly with zero lag
+      document.getElementById('rawStream').src = '';
+      document.getElementById('hudStream').src = '';
+      if (which === 'raw') {
+        title.innerText = 'ORIGINAL VIDEO — LIVE INPUT (FULL VIEW)';
+        img.src = '/stream/raw' + STREAM_QS;
+      } else {
+        title.innerText = 'PROCESSED VIDEO — EO-IR SEEKER & KALMAN TRACKING (FULL VIEW)';
+        img.src = '/stream/hud' + STREAM_QS;
+      }
+      modal.classList.add('open');
+    }
+
+    function closeBigView() {
+      const modal = document.getElementById('bigModal');
+      const img = document.getElementById('bigModalImg');
+      modal.classList.remove('open');
+      img.src = '';
+      document.getElementById('rawStream').src = '/stream/raw' + STREAM_QS;
+      document.getElementById('hudStream').src = '/stream/hud' + STREAM_QS;
+    }
+
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { closeBigView(); closeShareModal(); }
+      if (e.target.tagName === 'INPUT') return;
+      if (e.key === 'n' || e.key === 'N') sendCtrl({ action: 'next_target' });
+    });
+
+    // Live Polar Radar Loop (capped cleanly to ~20 FPS and paused when tab hidden to save laptop CPU/GPU)
+    let lastRadarDrawMs = 0;
+    function animateRadar(ts) {
+      if (!document.hidden && (ts - lastRadarDrawMs) >= 48) {
+        lastRadarDrawMs = ts;
+        if (document.getElementById('radarSweep').checked) {
+          sweepRad = (sweepRad + 0.10) % (Math.PI * 2);
+        }
+        if (rightTab === 'radar') drawRadarScope();
+        if (rightTab === 'history') drawSelectedHistory();
+      }
+      requestAnimationFrame(animateRadar);
+    }
+
+    function drawRadarScope() {
+      const c = document.getElementById('radarCanvas');
+      const ctx = c.getContext('2d');
+      const W = c.width, H = c.height, cx = W / 2, cy = H / 2, R = W * 0.43;
+      const maxR = latestState ? latestState.tuning.max_radar_range_m : Number(document.getElementById('radarRange').value);
+
+      ctx.fillStyle = '#01050c';
+      ctx.fillRect(0, 0, W, H);
+
+      // +/-65 deg FOV sector
+      const fov = 65 * Math.PI / 180;
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, R, -Math.PI / 2 - fov, -Math.PI / 2 + fov);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(0, 255, 102, 0.06)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0, 255, 102, 0.35)';
+      ctx.setLineDash([5, 5]); ctx.stroke();
+      ctx.restore();
+
+      // 4 Concentric Rings
+      ctx.strokeStyle = 'rgba(0, 255, 102, 0.28)';
+      ctx.lineWidth = 1.2;
+      for (let i = 1; i <= 4; i++) {
+        const rr = (R * i) / 4;
+        ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#00ff66'; ctx.font = '12px Space Grotesk';
+        ctx.fillText(`${Math.round((maxR * i) / 4)}`, cx + 5, cy - rr + 14);
+      }
+
+      // 8 Radial Spokes
+      for (let k = 0; k < 8; k++) {
+        const ang = (k * Math.PI) / 4;
+        ctx.beginPath(); ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + R * Math.cos(ang), cy + R * Math.sin(ang));
+        ctx.strokeStyle = 'rgba(0, 255, 102, 0.16)'; ctx.stroke();
+      }
+
+      // Sweep Beam
+      if (document.getElementById('radarSweep').checked) {
+        ctx.save();
+        ctx.beginPath(); ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, R, sweepRad - 0.5, sweepRad);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(0, 255, 102, 0.15)';
+        ctx.fill();
+        ctx.beginPath(); ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + R * Math.cos(sweepRad), cy + R * Math.sin(sweepRad));
+        ctx.strokeStyle = '#00ff66'; ctx.lineWidth = 2.2; ctx.stroke();
+        ctx.restore();
+      }
+
+      // Header & Range Footer inside canvas
+      ctx.fillStyle = '#00ff66'; ctx.font = 'bold 14px Space Grotesk';
+      ctx.fillText('SIMULATED RADAR VIEW', 16, 26);
+      ctx.fillStyle = '#86a1b7'; ctx.font = '12px Space Grotesk';
+      ctx.fillText(`Mapped range: ${maxR} m (±65° sector)`, 16, H - 14);
+
+      const targets = latestState ? latestState.targets : [];
+      const showTrails = document.getElementById('showTrails').checked;
+      const showPred = document.getElementById('showPred').checked;
+      const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.008);
+
+      targets.forEach(t => {
+        const th = (t.azimuth_deg * Math.PI) / 180 - Math.PI / 2;
+        const rr = Math.min(R * 0.96, (t.range_m / maxR) * R);
+        const px = cx + rr * Math.cos(th);
+        const py = cy + rr * Math.sin(th);
+
+        if (showTrails && t.trail && t.trail.length > 1) {
+          ctx.beginPath();
+          t.trail.forEach((pt, idx) => {
+            const tAz = ((pt[0] * 2 - 1) * 65 * Math.PI) / 180 - Math.PI / 2;
+            const tr = Math.min(R * 0.96, Math.max(22, rr + (t.v - pt[1]) * R * 0.5));
+            const tx = cx + tr * Math.cos(tAz), ty = cy + tr * Math.sin(tAz);
+            if (idx === 0) ctx.moveTo(tx, ty); else ctx.lineTo(tx, ty);
+          });
+          ctx.strokeStyle = t.is_primary ? 'rgba(255, 176, 32, 0.88)' : 'rgba(255, 176, 32, 0.45)';
+          ctx.lineWidth = 2; ctx.stroke();
+        }
+
+        if (showPred && t.predicted && t.predicted.length) {
+          ctx.save();
+          ctx.beginPath(); ctx.moveTo(px, py);
+          t.predicted.forEach(p => {
+            const pAz = ((p.u * 2 - 1) * 65 * Math.PI) / 180 - Math.PI / 2;
+            const pr = Math.min(R * 0.96, Math.max(22, rr + (t.v - p.v) * R * 0.5));
+            ctx.lineTo(cx + pr * Math.cos(pAz), cy + pr * Math.sin(pAz));
+          });
+          ctx.setLineDash([6, 5]);
+          ctx.strokeStyle = '#00eaff'; ctx.lineWidth = t.is_primary ? 2.4 : 1.5; ctx.stroke();
+          ctx.restore();
+        }
+
+        if (t.is_primary) {
+          ctx.beginPath(); ctx.arc(px, py, 11 + pulse * 10, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(255, 64, 85, ${0.85 - pulse * 0.55})`;
+          ctx.lineWidth = 2; ctx.stroke();
+        }
+
+        ctx.beginPath(); ctx.arc(px, py, t.is_primary ? 7.5 : 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = t.is_primary ? '#ff4055' : '#ff8c38';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4; ctx.stroke();
+
+        ctx.fillStyle = '#ffffff'; ctx.font = 'bold 13px Space Grotesk';
+        ctx.fillText(`T${t.id}`, px + 11, py - 6);
+      });
+    }
+
+    function drawSelectedHistory() {
+      const c = document.getElementById('historyCanvas');
+      const ctx = c.getContext('2d');
+      const W = c.width, H = c.height;
+      ctx.fillStyle = '#01050c'; ctx.fillRect(0, 0, W, H);
+
+      // Subtle tactical grid + center crosshair
+      ctx.strokeStyle = 'rgba(0, 255, 102, 0.13)'; ctx.lineWidth = 1;
+      for (let g = 1; g < 8; g++) {
+        ctx.beginPath(); ctx.moveTo((W * g) / 8, 0); ctx.lineTo((W * g) / 8, H); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, (H * g) / 8); ctx.lineTo(W, (H * g) / 8); ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(0, 234, 255, 0.22)';
+      ctx.beginPath(); ctx.moveTo(W / 2, 36); ctx.lineTo(W / 2, H - 72); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(16, (H - 36) / 2); ctx.lineTo(W - 16, (H - 36) / 2); ctx.stroke();
+
+      ctx.fillStyle = '#00ff66'; ctx.font = 'bold 14px Space Grotesk';
+      ctx.fillText('SELECTED TARGET TRAJECTORY & KALMAN INSPECTOR', 16, 26);
+
+      const targets = latestState ? latestState.targets : [];
+      const pri = targets.find(t => t.is_primary) || targets[0];
+      if (!pri) {
+        ctx.fillStyle = '#86a1b7'; ctx.font = '14px Inter';
+        ctx.fillText('Awaiting locked target...', 16, H / 2);
+        return;
+      }
+
+      const mapTop = 44, mapH = H - 122;
+      const toX = u => 16 + u * (W - 32);
+      const toY = v => mapTop + v * mapH;
+
+      // Past flight trail
+      if (pri.trail && pri.trail.length > 1) {
+        ctx.beginPath();
+        pri.trail.forEach((p, i) => i === 0 ? ctx.moveTo(toX(p[0]), toY(p[1])) : ctx.lineTo(toX(p[0]), toY(p[1])));
+        ctx.strokeStyle = '#ffb020'; ctx.lineWidth = 3; ctx.stroke();
+      }
+
+      // Predicted Kalman path + uncertainty bubbles
+      if (pri.predicted && pri.predicted.length) {
+        ctx.save(); ctx.beginPath(); ctx.moveTo(toX(pri.u), toY(pri.v));
+        pri.predicted.forEach(p => ctx.lineTo(toX(p.u), toY(p.v)));
+        ctx.setLineDash([7, 5]); ctx.strokeStyle = '#00eaff'; ctx.lineWidth = 2.6; ctx.stroke();
+        ctx.restore();
+        pri.predicted.forEach((p, idx) => {
+          const px = toX(p.u), py = toY(p.v);
+          if (idx % 3 === 2 || idx === pri.predicted.length - 1) {
+            ctx.beginPath(); ctx.arc(px, py, Math.max(8, p.rad * 0.45), 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(0, 234, 255, 0.35)'; ctx.lineWidth = 1.2; ctx.stroke();
+            ctx.fillStyle = '#00eaff'; ctx.font = '10px Space Grotesk';
+            ctx.fillText(`+${p.t}s`, px + 6, py - 5);
+          }
+          ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#00eaff'; ctx.fill();
+        });
+      }
+
+      // Target square lock + pulsing dot
+      const tx = toX(pri.u), ty = toY(pri.v);
+      ctx.strokeStyle = '#ff4055'; ctx.lineWidth = 2.2;
+      ctx.strokeRect(tx - 14, ty - 14, 28, 28);
+      ctx.beginPath(); ctx.arc(tx, ty, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff4055'; ctx.fill();
+      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 12px Space Grotesk';
+      ctx.fillText(`T-${pri.id} (${Math.round(pri.x)}, ${Math.round(pri.y)})`, Math.min(W - 140, tx + 18), Math.max(46, ty - 6));
+
+      // Top-right Heading Compass inset
+      const ccx = W - 54, ccy = 72, cr = 30;
+      ctx.fillStyle = 'rgba(6, 16, 31, 0.85)';
+      ctx.beginPath(); ctx.arc(ccx, ccy, cr + 6, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#1f6a82'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(ccx, ccy, cr, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#00ff66'; ctx.font = '9px Space Grotesk'; ctx.textAlign = 'center';
+      ctx.fillText('N', ccx, ccy - cr + 10);
+      const hRad = (pri.heading_deg - 90) * Math.PI / 180;
+      ctx.strokeStyle = '#00eaff'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(ccx, ccy);
+      ctx.lineTo(ccx + (cr - 6) * Math.cos(hRad), ccy + (cr - 6) * Math.sin(hRad)); ctx.stroke();
+      ctx.fillStyle = '#00eaff'; ctx.font = '10px Space Grotesk';
+      ctx.fillText(`${pri.heading_deg}°`, ccx, ccy + cr + 14);
+      ctx.textAlign = 'left';
+
+      // Bottom Kalman Residual Error Bars + Telemetry Strip
+      const barY = H - 68, barH = 38;
+      ctx.fillStyle = '#050d1a'; ctx.fillRect(14, barY, W - 28, barH);
+      ctx.strokeStyle = '#153149'; ctx.strokeRect(14, barY, W - 28, barH);
+      const errs = (pri.error_history || []).slice(-24);
+      if (errs.length) {
+        const maxE = Math.max(20, ...errs);
+        const bw = (W - 40) / errs.length;
+        errs.forEach((ev, idx) => {
+          const bh = Math.max(3, (ev / maxE) * (barH - 10));
+          ctx.fillStyle = ev < 10 ? '#00ff66' : (ev < 22 ? '#ffb020' : '#ff4055');
+          ctx.fillRect(20 + idx * bw, barY + barH - 4 - bh, Math.max(3, bw - 3), bh);
+        });
+      }
+      ctx.fillStyle = '#86a1b7'; ctx.font = '10px Space Grotesk';
+      ctx.fillText(`KALMAN RESIDUAL ERR: ${pri.kalman_err_px} px  |  COV: ${pri.cov_trace} px²`, 20, barY + 12);
+
+      ctx.fillStyle = '#e9f5ff'; ctx.font = '12px Space Grotesk';
+      ctx.fillText(`T-${pri.id} [${pri.label}] · ${pri.maneuver_state} (${pri.g_load}G) · ${pri.speed_kmh} km/h · Prob ${pri.path_prob}%`, 16, H - 10);
+    }
+
+    let pollInFlight = false;
+    let lastTableKey = '';
+    async function pollState() {
+      if (!pollInFlight) {
+        pollInFlight = true;
+        try {
+          const res = await fetch('/api/state', { cache: 'no-store' });
+          const st = await res.json();
+          latestState = st;
+          renderState(st);
+        } catch (e) {}
+        pollInFlight = false;
+      }
+      setTimeout(pollState, document.hidden ? 600 : 140);
+    }
+
+    function renderState(st) {
+      document.getElementById('yoloBadge').innerText = st.yolo_status.includes('READY') ? 'YOLO ON' : 'MOTION';
+      document.getElementById('systemStatus').innerText = st.paused ? `Paused · ${st.source_label}` : st.status;
+      document.getElementById('processingLabel').innerText = st.paused ? 'PAUSED' : (st.targets.length ? 'LOCKED' : 'SCANNING');
+
+      const led = document.getElementById('led');
+      led.className = 'led ' + (st.targets.length ? 'locked' : (st.paused ? '' : 'active'));
+
+      const sndBtn = document.getElementById('soundBtn');
+      sndBtn.innerText = st.sound_enabled ? '🔊 High-Threat Buzzer: ON' : '🔇 High-Threat Buzzer: MUTED';
+      sndBtn.classList.toggle('active', st.sound_enabled);
+
+      document.querySelectorAll('#detectorSeg .btn').forEach(b => b.classList.toggle('active', b.innerText === st.detector_mode));
+      document.querySelectorAll('#sensorSeg .btn').forEach(b => b.classList.toggle('active', b.innerText === st.sensor_mode));
+
+      // Metadata & Scrubber + Exact Phone Aspect Ratio
+      document.getElementById('videoFps').innerText = st.src_fps;
+      document.getElementById('resolution').innerText = st.resolution;
+      document.getElementById('rawResTag').innerText = `${st.resolution} · Click to Enlarge`;
+      const parts = (st.resolution || '').split('×');
+      if (parts.length === 2 && Number(parts[0]) > 0 && Number(parts[1]) > 0) {
+        document.getElementById('rawFrameWrap').style.aspectRatio = `${parts[0]} / ${parts[1]}`;
+      }
+      const curF = st.total_frames > 0 ? (st.video_frame || st.frame) : st.frame;
+      document.getElementById('frameCount').innerText = st.frame;
+      document.getElementById('frameLabel').innerText = `FRAME ${st.frame}`;
+      const sb = document.getElementById('seekBar');
+      if (st.total_frames > 0) {
+        sb.disabled = false;
+        const fps = st.src_fps || 24;
+        const fmtT = sec => {
+          const s = Math.max(0, Math.floor(sec));
+          return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+        };
+        document.getElementById('timeLabel').innerText = `${fmtT(curF / fps)} / ${fmtT(st.total_frames / fps)} (F${curF})`;
+        if (!seekingNow) {
+          sb.value = Math.round(((curF % st.total_frames) / st.total_frames) * 1000);
+        }
+      } else {
+        sb.disabled = true;
+        sb.value = 0;
+        document.getElementById('timeLabel').innerText = `LIVE · FRAME ${st.frame}`;
+      }
+
+      // Dashboard 6 Metric Cards
+      document.getElementById('totalTargets').innerText = st.kpis.total_seen;
+      document.getElementById('activeTargets').innerText = st.kpis.active;
+      document.getElementById('lostTargets').innerText = st.kpis.lost;
+      document.getElementById('averageSpeed').innerText = `${st.kpis.avg_speed_kmh.toFixed(1)} km/h`;
+      document.getElementById('processingFps').innerText = st.fps.toFixed(1);
+      document.getElementById('trackingStatus').innerText = st.paused ? 'PAUSED' : (st.targets.length >= 2 ? 'SWARM' : (st.targets.length ? 'LOCKED' : 'SCAN'));
+
+      const pri = st.targets.find(t => t.is_primary) || st.targets[0] || null;
+      document.getElementById('kalmanMeta').innerText = pri ? `${pri.kalman_err_px} px` : '0.0 px';
+
+      const sw = st.swarm || {};
+      document.getElementById('miniSwarm').innerText = sw.active_count >= 2 ? `${sw.active_count} UAV (${sw.spread_m}m)` : (sw.engagement || 'CLEAR');
+
+      const threatCard = document.getElementById('miniThreat').closest('.mini-kpi');
+      if (pri) {
+        document.getElementById('miniThreat').innerText = `${pri.threat_level} (${pri.threat_score}/100)`;
+        document.getElementById('miniThreat').style.color = pri.threat_level === 'HIGH' ? '#ff4055' : (pri.threat_level === 'MED' ? '#ffb020' : '#00ff66');
+        if (threatCard) threatCard.classList.toggle('high-alert', Boolean(st.high_threat_active));
+        document.getElementById('miniManeuver').innerText = `${pri.maneuver_state} (${pri.g_load}G)`;
+        document.getElementById('miniTtca').innerText = `${pri.ttca_s !== null ? pri.ttca_s + 's' : 'DIV'} · ${pri.path_prob}%`;
+
+        const lastWp = pri.predicted.length ? pri.predicted[pri.predicted.length - 1] : null;
+        document.getElementById('targetDetail').innerHTML =
+          `<b style="color:#ff4055">T-${pri.id} [${pri.label}]</b> · Source: <b style="color:#00ff66">${pri.source} (${pri.confidence}%)</b><br/>` +
+          `Speed: <b>${pri.speed_kmh} km/h</b> · Heading: <b>${pri.heading_deg}°</b> · Range: <b>${pri.range_m} m</b> · Alt: <b>${pri.altitude_m} m</b><br/>` +
+          `Maneuver: <b style="color:#ffb020">${pri.maneuver_state} (${pri.g_load}G)</b> · Kalman Err: <b>${pri.kalman_err_px} px</b>` +
+          (lastWp ? ` · Pred(+${lastWp.t}s): <b style="color:#00eaff">(${lastWp.x}, ${lastWp.y})</b>` : '');
+      } else {
+        document.getElementById('miniThreat').innerText = 'STANDBY';
+        document.getElementById('miniThreat').style.color = '#e9f5ff';
+        if (threatCard) threatCard.classList.remove('high-alert');
+        document.getElementById('miniManeuver').innerText = '---';
+        document.getElementById('miniTtca').innerText = '---';
+        document.getElementById('targetDetail').innerText = 'Select a target in the table to view its individual tracking information.';
+      }
+
+      // Target Table (skip DOM rebuild if frame & selection unchanged)
+      const tblKey = `${st.frame}|${st.paused}|${st.primary_id}|${st.targets.length}`;
+      if (tblKey !== lastTableKey) {
+        lastTableKey = tblKey;
+        const tbody = document.getElementById('targetTableBody');
+        if (!st.targets.length) {
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:var(--muted);">No targets detected</td></tr>';
+        } else {
+          tbody.innerHTML = st.targets.map(t => `
+            <tr class="${t.is_primary ? 'selected' : ''}" onclick="sendCtrl({action:'select_target', track_id:${t.id}})">
+              <td style="font-weight:700; color:${t.is_primary ? '#ff4055' : '#00ff66'};">T-${t.id} [${t.label}] ${t.is_primary ? '★' : ''}</td>
+              <td>${Math.round(t.x)}</td>
+              <td>${Math.round(t.y)}</td>
+              <td style="color:#00eaff;">${t.speed_kmh} km/h</td>
+              <td>${t.heading_deg}°</td>
+              <td>${t.range_m} m</td>
+              <td><span class="pill ${t.threat_level === 'HIGH' ? 'high' : ''}">${t.threat_level} · ${t.path_prob}%</span></td>
+              <td>${t.source} (${t.missed_frames === 0 ? 'LOCKED' : 'COAST'})</td>
+            </tr>
+          `).join('');
+        }
+      }
+    }
+
+    function closeStreamsBeforeUnload() {
+      ['rawStream', 'hudStream', 'maskImg', 'mplImg', 'bigModalImg'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.src = '';
+      });
+    }
+    window.addEventListener('beforeunload', closeStreamsBeforeUnload);
+    window.addEventListener('pagehide', closeStreamsBeforeUnload);
+
+    requestAnimationFrame(animateRadar);
+    pollState();
+  </script>
+</body>
+</html>
