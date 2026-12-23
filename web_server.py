@@ -752,8 +752,8 @@ class RadarEngine:
                         yolo_status=self.detector.yolo_status,
                     )
                     if now < self._hud_active_until:
-                        hud_sd = cv2.resize(hud_frame, (768, 432), interpolation=cv2.INTER_AREA)
-                        hud_jpg = _encode_jpeg(hud_sd, quality=58)
+                        hud_sd = cv2.resize(hud_frame, (640, 360), interpolation=cv2.INTER_AREA)
+                        hud_jpg = _encode_jpeg(hud_sd, quality=55)
                     if now < self._hud_hd_until:
                         hud_hd_jpg = _encode_jpeg(hud_frame, quality=64)
 
@@ -1072,10 +1072,10 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
                     self.wfile.flush()
                     w_dt = time.monotonic() - w_t0
                     # If this single viewer's socket backpressures, pause slightly so stale frames don't buffer
-                    if w_dt > 0.06:
-                        time.sleep(min(0.18, w_dt))
+                    if w_dt > 0.08:
+                        time.sleep(min(0.15, w_dt))
                     else:
-                        time.sleep(0.008)
+                        time.sleep(0.001)
             except (OSError, TimeoutError, BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 return
 

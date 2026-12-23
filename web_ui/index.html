@@ -1233,12 +1233,12 @@
         box.classList.remove('error');
         box.innerText = `Zero-lag camera active: ${trackLabel}. Click again to switch cameras (DroidCam / Default Cam).`;
 
-        // Upload compact 480px JPEGs with 2 pipelined in-flight requests + X-Seq ordering (~16-18 FPS even over internet)
+        // Upload compact 400px JPEGs with 3 pipelined in-flight requests + X-Seq ordering (~18-22 FPS over internet)
         bCamSeq = 0;
         bCamTimer = setInterval(() => {
-          if (!bCamStream || bCamInFlight >= 2 || !lv.videoWidth) return;
-          const tw = 480;
-          const th = Math.max(160, Math.round((lv.videoHeight / lv.videoWidth) * tw));
+          if (!bCamStream || bCamInFlight >= 3 || !lv.videoWidth) return;
+          const tw = 400;
+          const th = Math.max(150, Math.round((lv.videoHeight / lv.videoWidth) * tw));
           if (bCamCanvas.width !== tw || bCamCanvas.height !== th) {
             bCamCanvas.width = tw;
             bCamCanvas.height = th;
@@ -1258,8 +1258,8 @@
               }
             } catch (e) {}
             bCamInFlight = Math.max(0, bCamInFlight - 1);
-          }, 'image/jpeg', 0.58);
-        }, 55);
+          }, 'image/jpeg', 0.52);
+        }, 45);
       } catch (err) {
         box.classList.add('error');
         box.innerText = 'Camera access denied or unavailable: ' + err.message;
