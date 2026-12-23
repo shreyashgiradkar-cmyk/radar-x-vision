@@ -658,6 +658,7 @@ class RadarEngine:
 
     def _loop(self) -> None:
         prev_t = time.monotonic()
+        eof_failures = 0
         while self.running:
             if self.paused and not self._render_one_paused:
                 time.sleep(0.05)
@@ -665,147 +666,159 @@ class RadarEngine:
             self._render_one_paused = False
             loop_t0 = time.monotonic()
 
-            src_fps = self._src_fps if self._is_video_file else 30.0
-            if self._is_video_file:
-                with self._cap_lock:
-                    cap = self._cap
-                    if cap is None:
-                        time.sleep(0.05)
+            try:
+                src_fps = self._src_fps if self._is_video_file else 30.0
+                if self._is_video_file:
+                    with self._cap_lock:
+                        cap = self._cap
+                        if cap is None:
+                            time.sleep(0.05)
+                            continue
+                        try:
+                            ok, raw_frame = cap.read()
+                        except Exception:
+                            ok, raw_frame = False, None
+                        if not ok or raw_frame is None:
+                            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                            self._video_pos_frame = 0
+                            self.tracker.reset()
+                            self.detector.reset_motion_model()
+                            eof_failures += 1
+                            if eof_failures >= 4 and isinstance(self._source_spec, str):
+                                # Reopen container if FFmpeg seek to 0 stalled on an uploaded file
+                                cap.release()
+                                self._cap = open_capture(self._source_spec)
+                                eof_failures = 0
+                            time.sleep(0.01)
+                            continue
+                        eof_failures = 0
+                        self._video_pos_frame += 1
+                        rw, rh = raw_frame.shape[1], raw_frame.shape[0]
+                        self._src_resolution = f"{rw}×{rh}"
+                else:
+                    with self._live_frame_lock:
+                        if self._latest_live_frame is None or self._latest_live_seq == self._consumed_live_seq:
+                            raw_frame = None
+                        else:
+                            raw_frame = self._latest_live_frame
+                            self._consumed_live_seq = self._latest_live_seq
+                    if raw_frame is None:
+                        self._live_frame_event.wait(timeout=0.03)
+                        self._live_frame_event.clear()
                         continue
-                    try:
-                        ok, raw_frame = cap.read()
-                    except Exception:
-                        ok, raw_frame = False, None
-                    if not ok or raw_frame is None:
-                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                        self._video_pos_frame = 0
-                        self.tracker.reset()
-                        self.detector.reset_motion_model()
-                        continue
-                    self._video_pos_frame += 1
-                    rw, rh = raw_frame.shape[1], raw_frame.shape[0]
-                    self._src_resolution = f"{rw}×{rh}"
-            else:
-                with self._live_frame_lock:
-                    if self._latest_live_frame is None or self._latest_live_seq == self._consumed_live_seq:
-                        raw_frame = None
+
+                now = time.monotonic()
+                rh_raw, rw_raw = raw_frame.shape[:2]
+                prop_frame, frame = _fit_aspect(raw_frame, self.cfg.frame_width, self.cfg.frame_height)
+
+                raw_jpg = None
+                raw_hd_jpg = None
+                if now < self._raw_active_until:
+                    if rw_raw > 426:
+                        s_raw = 426.0 / float(rw_raw)
+                        raw_send = cv2.resize(raw_frame, (426, max(16, int(rh_raw * s_raw))), interpolation=cv2.INTER_AREA)
                     else:
-                        raw_frame = self._latest_live_frame
-                        self._consumed_live_seq = self._latest_live_seq
-                if raw_frame is None:
-                    self._live_frame_event.wait(timeout=0.03)
-                    self._live_frame_event.clear()
-                    continue
+                        raw_send = raw_frame
+                    raw_jpg = _encode_jpeg(raw_send, quality=54)
+                if now < self._raw_hd_until:
+                    if rw_raw > 960:
+                        s_hd = 960.0 / float(rw_raw)
+                        raw_hd = cv2.resize(raw_frame, (960, max(16, int(rh_raw * s_hd))), interpolation=cv2.INTER_AREA)
+                    else:
+                        raw_hd = raw_frame
+                    raw_hd_jpg = _encode_jpeg(raw_hd, quality=70)
 
-            now = time.monotonic()
-            rh_raw, rw_raw = raw_frame.shape[:2]
-            prop_frame, frame = _fit_aspect(raw_frame, self.cfg.frame_width, self.cfg.frame_height)
+                dt_wall = max(1e-3, now - prev_t)
+                prev_t = now
+                self._fps_ema = 0.85 * self._fps_ema + 0.15 * (1.0 / dt_wall)
+                dt = (1.0 / src_fps) if self._is_video_file else dt_wall
 
-            raw_jpg = None
-            raw_hd_jpg = None
-            if now < self._raw_active_until:
-                if rw_raw > 480:
-                    s_raw = 480.0 / float(rw_raw)
-                    raw_send = cv2.resize(raw_frame, (480, max(16, int(rh_raw * s_raw))), interpolation=cv2.INTER_AREA)
-                else:
-                    raw_send = raw_frame
-                raw_jpg = _encode_jpeg(raw_send, quality=58)
-            if now < self._raw_hd_until:
-                if rw_raw > 960:
-                    s_hd = 960.0 / float(rw_raw)
-                    raw_hd = cv2.resize(raw_frame, (960, max(16, int(rh_raw * s_hd))), interpolation=cv2.INTER_AREA)
-                else:
-                    raw_hd = raw_frame
-                raw_hd_jpg = _encode_jpeg(raw_hd, quality=74)
+                detections = self.detector.detect(frame)
+                tracks, primary, _ = self.tracker.update(detections, dt, frame.shape[:2])
+                if self.tracker.last_high_threat_triggered:
+                    self.sound_alert.trigger_lock_buzzer()
 
-            dt_wall = max(1e-3, now - prev_t)
-            prev_t = now
-            self._fps_ema = 0.85 * self._fps_ema + 0.15 * (1.0 / dt_wall)
-            dt = (1.0 / src_fps) if self._is_video_file else dt_wall
+                self._frame_idx += 1
 
-            detections = self.detector.detect(frame)
-            tracks, primary, _ = self.tracker.update(detections, dt, frame.shape[:2])
-            if self.tracker.last_high_threat_triggered:
-                self.sound_alert.trigger_lock_buzzer()
+                hud_jpg = None
+                hud_hd_jpg = None
+                if now < self._hud_active_until or now < self._hud_hd_until:
+                    hud_frame = self.hud_renderer.render(
+                        raw_frame=frame,
+                        tracks=tracks,
+                        primary=primary,
+                        fps=self._fps_ema,
+                        source_label=self._source_label,
+                        yolo_status=self.detector.yolo_status,
+                    )
+                    if now < self._hud_active_until:
+                        hud_sd = cv2.resize(hud_frame, (768, 432), interpolation=cv2.INTER_AREA)
+                        hud_jpg = _encode_jpeg(hud_sd, quality=58)
+                    if now < self._hud_hd_until:
+                        hud_hd_jpg = _encode_jpeg(hud_frame, quality=64)
 
-            self._frame_idx += 1
+                # Encode Motion Mask and Matplotlib streams only when a viewer tab is active (saves CPU)
+                mask_jpg = None
+                if now < self._mask_active_until:
+                    mask_rgb = self._build_motion_mask_img(tracks, primary, frame.shape[:2])
+                    mask_jpg = _encode_jpeg(mask_rgb, quality=70)
 
-            hud_jpg = None
-            hud_hd_jpg = None
-            if now < self._hud_active_until or now < self._hud_hd_until:
-                hud_frame = self.hud_renderer.render(
-                    raw_frame=frame,
-                    tracks=tracks,
-                    primary=primary,
-                    fps=self._fps_ema,
-                    source_label=self._source_label,
-                    yolo_status=self.detector.yolo_status,
-                )
-                if now < self._hud_active_until:
-                    hud_sd = cv2.resize(hud_frame, (854, 480), interpolation=cv2.INTER_AREA)
-                    hud_jpg = _encode_jpeg(hud_sd, quality=62)
-                if now < self._hud_hd_until:
-                    hud_hd_jpg = _encode_jpeg(hud_frame, quality=64)
+                mpl_jpg = None
+                if now < self._mpl_active_until:
+                    mpl_img = self.radar_plotter.render(tracks, primary, frame.shape[:2])
+                    mpl_jpg = _encode_jpeg(mpl_img, quality=76)
 
-            # Encode Motion Mask and Matplotlib streams only when a viewer tab is active (saves CPU)
-            mask_jpg = None
-            if now < self._mask_active_until:
-                mask_rgb = self._build_motion_mask_img(tracks, primary, frame.shape[:2])
-                mask_jpg = _encode_jpeg(mask_rgb, quality=74)
+                state_dict = self._build_state_dict(tracks, primary, frame.shape[:2])
+                for t in state_dict["targets"]:
+                    self._telemetry_log.append(
+                        {
+                            "frame": self._frame_idx,
+                            "track_id": t["id"],
+                            "label": t["label"],
+                            "source": t["source"],
+                            "x": t["x"],
+                            "y": t["y"],
+                            "speed_ms": t["speed_ms"],
+                            "speed_kmh": t["speed_kmh"],
+                            "heading_deg": t["heading_deg"],
+                            "azimuth_deg": t["azimuth_deg"],
+                            "range_m": t["range_m"],
+                            "altitude_m": t["altitude_m"],
+                            "threat_level": t["threat_level"],
+                            "threat_score": t["threat_score"],
+                            "kalman_err_px": t["kalman_err_px"],
+                            "path_prob_pct": t["path_prob"],
+                        }
+                    )
 
-            mpl_jpg = None
-            if now < self._mpl_active_until:
-                mpl_img = self.radar_plotter.render(tracks, primary, frame.shape[:2])
-                mpl_jpg = _encode_jpeg(mpl_img, quality=80)
+                with self._state_lock:
+                    if raw_jpg is not None:
+                        self._raw_jpg = raw_jpg
+                    if raw_hd_jpg is not None:
+                        self._raw_hd_jpg = raw_hd_jpg
+                    if hud_jpg is not None:
+                        self._hud_jpg = hud_jpg
+                    if hud_hd_jpg is not None:
+                        self._hud_hd_jpg = hud_hd_jpg
+                    if mask_jpg is not None:
+                        self._mask_jpg = mask_jpg
+                    if mpl_jpg is not None:
+                        self._mpl_jpg = mpl_jpg
+                    self._latest_state = state_dict
 
-            state_dict = self._build_state_dict(tracks, primary, frame.shape[:2])
-            for t in state_dict["targets"]:
-                self._telemetry_log.append(
-                    {
-                        "frame": self._frame_idx,
-                        "track_id": t["id"],
-                        "label": t["label"],
-                        "source": t["source"],
-                        "x": t["x"],
-                        "y": t["y"],
-                        "speed_ms": t["speed_ms"],
-                        "speed_kmh": t["speed_kmh"],
-                        "heading_deg": t["heading_deg"],
-                        "azimuth_deg": t["azimuth_deg"],
-                        "range_m": t["range_m"],
-                        "altitude_m": t["altitude_m"],
-                        "threat_level": t["threat_level"],
-                        "threat_score": t["threat_score"],
-                        "kalman_err_px": t["kalman_err_px"],
-                        "path_prob_pct": t["path_prob"],
-                    }
-                )
-
-            with self._state_lock:
-                if raw_jpg is not None:
-                    self._raw_jpg = raw_jpg
-                if raw_hd_jpg is not None:
-                    self._raw_hd_jpg = raw_hd_jpg
-                if hud_jpg is not None:
-                    self._hud_jpg = hud_jpg
-                if hud_hd_jpg is not None:
-                    self._hud_hd_jpg = hud_hd_jpg
-                if mask_jpg is not None:
-                    self._mask_jpg = mask_jpg
-                if mpl_jpg is not None:
-                    self._mpl_jpg = mpl_jpg
-                self._latest_state = state_dict
-
-            # Pace video files smoothly near native FPS and always yield cleanly to HTTP/UI
-            if self._is_video_file:
-                elapsed = time.monotonic() - loop_t0
-                target_dt = 1.0 / min(30.0, src_fps)
-                if elapsed < target_dt:
-                    time.sleep(target_dt - elapsed)
+                # Pace video files cleanly up to 24 FPS so multiple concurrent viewers stay silky-smooth
+                if self._is_video_file:
+                    elapsed = time.monotonic() - loop_t0
+                    target_dt = 1.0 / min(24.0, src_fps)
+                    if elapsed < target_dt:
+                        time.sleep(target_dt - elapsed)
+                    else:
+                        time.sleep(0.003)
                 else:
                     time.sleep(0.003)
-            else:
-                time.sleep(0.003)
+            except Exception as exc:
+                print(f"[RadarEngine._loop] recovered from frame error: {exc}", flush=True)
+                time.sleep(0.04)
 
 
 def _detect_lan_ip() -> str:
@@ -965,6 +978,13 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
+        def setup(self) -> None:
+            super().setup()
+            try:
+                self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except Exception:
+                pass
+
         def log_message(self, format: str, *args: Any) -> None:
             return  # Keep console clean
 
@@ -1041,6 +1061,7 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
                         continue
                     last_sent_key = cur_key
                     last_send_t = now_s
+                    w_t0 = time.monotonic()
                     self.wfile.write(
                         b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                         + str(len(jpg)).encode()
@@ -1049,7 +1070,12 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
                         + b"\r\n"
                     )
                     self.wfile.flush()
-                    time.sleep(0.008)
+                    w_dt = time.monotonic() - w_t0
+                    # If this single viewer's socket backpressures, pause slightly so stale frames don't buffer
+                    if w_dt > 0.06:
+                        time.sleep(min(0.18, w_dt))
+                    else:
+                        time.sleep(0.008)
             except (OSError, TimeoutError, BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 return
 
@@ -1160,6 +1186,13 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
                 fname = Path(self.headers.get("X-Filename", "uploaded_drone.mp4")).name
                 dest = UPLOAD_DIR / f"{int(time.time())}_{fname}"
                 dest.write_bytes(raw_body)
+                # Keep only the 3 most recent uploads so cloud disk never fills up
+                try:
+                    old_uploads = sorted(UPLOAD_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)[3:]
+                    for old_p in old_uploads:
+                        old_p.unlink(missing_ok=True)
+                except Exception:
+                    pass
                 ok, msg = engine.set_source(str(dest))
                 self._send_json({"ok": ok, "message": msg})
             else:
@@ -1171,6 +1204,7 @@ def make_handler(engine_or_ref: Union[RadarEngine, Dict[str, Any]], share_mgr: O
 class FastHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 64
 
 
 def main() -> None:

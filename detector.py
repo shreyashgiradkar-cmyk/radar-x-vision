@@ -62,6 +62,7 @@ class DroneDetector:
         self.motion_threshold: int = 48
         self.last_fg_mask: Optional[np.ndarray] = None
         self._prev_gray_roi: Optional[np.ndarray] = None
+        self._motion_lock = threading.Lock()
 
         try:
             cv2.setNumThreads(2)
@@ -106,22 +107,25 @@ class DroneDetector:
             self.yolo_status = f"FALLBACK ({type(exc).__name__})"
 
     def reset_motion_model(self) -> None:
-        """Reset MOG2 background history (useful after ROI or camera movement)."""
-        self._bg_sub = cv2.createBackgroundSubtractorMOG2(
-            history=180,
-            varThreshold=self.motion_threshold,
-            detectShadows=False,
-        )
-        self._cached_yolo_dets.clear()
-        self.last_fg_mask = None
-        self._prev_gray_roi = None
+        """Reset MOG2 background history safely across threads."""
+        with self._motion_lock:
+            self._bg_sub = cv2.createBackgroundSubtractorMOG2(
+                history=180,
+                varThreshold=self.motion_threshold,
+                detectShadows=False,
+            )
+            with self._yolo_lock:
+                self._cached_yolo_dets.clear()
+            self.last_fg_mask = None
+            self._prev_gray_roi = None
 
     def set_motion_threshold(self, value: int) -> None:
         """Update MOG2 sensitivity live from UI controls."""
         val = int(np.clip(value, 12, 90))
-        if val != self.motion_threshold:
-            self.motion_threshold = val
-            self._bg_sub.setVarThreshold(float(val))
+        with self._motion_lock:
+            if val != self.motion_threshold:
+                self.motion_threshold = val
+                self._bg_sub.setVarThreshold(float(val))
 
     def _roi_pixels(self, frame_shape: Tuple[int, int, int]) -> Tuple[int, int, int, int]:
         h, w = frame_shape[:2]
@@ -267,6 +271,8 @@ class DroneDetector:
     def _run_motion(self, roi_frame: np.ndarray, offset_x: int, offset_y: int) -> List[Detection]:
         # Downscale large ROIs to <= 480px wide for fast MOG2, Sobel, and phase correlation
         orig_h, orig_w = roi_frame.shape[:2]
+        if orig_h < 8 or orig_w < 8:
+            return []
         scale = 1.0
         proc_frame = roi_frame
         if orig_w > 480:
@@ -274,37 +280,42 @@ class DroneDetector:
             proc_frame = cv2.resize(roi_frame, (480, max(16, int(orig_h * scale))), interpolation=cv2.INTER_AREA)
 
         blurred = cv2.GaussianBlur(proc_frame, (3, 3), 0)
-        fg_mask = self._bg_sub.apply(blurred)
+        gray_roi = cv2.cvtColor(proc_frame, cv2.COLOR_BGR2GRAY)
+        roi_h, roi_w = gray_roi.shape[:2]
 
-        # Warm up background model during first few frames so whole screen isn't flagged
-        if self._frame_idx <= 4:
-            return []
+        with self._motion_lock:
+            fg_mask = self._bg_sub.apply(blurred)
 
-        _, fg_mask = cv2.threshold(fg_mask, 200, 255, cv2.THRESH_BINARY)
-        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, self._morph_kernel, iterations=1)
-        fg_mask = cv2.dilate(fg_mask, self._dilate_kernel, iterations=1)
-        self.last_fg_mask = fg_mask
+            # Warm up background model during first few frames so whole screen isn't flagged
+            if self._frame_idx <= 4:
+                self._prev_gray_roi = gray_roi
+                return []
+
+            _, fg_mask = cv2.threshold(fg_mask, 200, 255, cv2.THRESH_BINARY)
+            fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, self._morph_kernel, iterations=1)
+            fg_mask = cv2.dilate(fg_mask, self._dilate_kernel, iterations=1)
+            self.last_fg_mask = fg_mask
+
+            prev_gray = self._prev_gray_roi
+            self._prev_gray_roi = gray_roi
 
         roi_area = proc_frame.shape[0] * proc_frame.shape[1]
         # Reject global camera shake / flash frames where >22% of the scene changes at once
         if cv2.countNonZero(fg_mask) > roi_area * 0.22:
             return []
 
-        gray_roi = cv2.cvtColor(proc_frame, cv2.COLOR_BGR2GRAY)
-        roi_h, roi_w = gray_roi.shape[:2]
-
-        # Global camera/sky pan compensation via fast phase correlation
+        # Global camera/sky pan compensation via fast phase correlation (thread-safe snapshot)
         comp_diff: Optional[np.ndarray] = None
-        if self._prev_gray_roi is not None and self._prev_gray_roi.shape == gray_roi.shape:
-            small_prev = cv2.resize(self._prev_gray_roi, (160, 90)).astype(np.float32)
+        if prev_gray is not None and prev_gray.size > 0 and prev_gray.shape == gray_roi.shape:
+            small_prev = cv2.resize(prev_gray, (160, 90)).astype(np.float32)
             small_curr = cv2.resize(gray_roi, (160, 90)).astype(np.float32)
             (sx, sy), _ = cv2.phaseCorrelate(small_prev, small_curr)
             dx = sx * (roi_w / 160.0)
             dy = sy * (roi_h / 90.0)
-            m_shift = np.float32([[1, 0, dx], [0, 1, dy]])
-            aligned_prev = cv2.warpAffine(self._prev_gray_roi, m_shift, (roi_w, roi_h), borderMode=cv2.BORDER_REPLICATE)
-            comp_diff = cv2.absdiff(gray_roi, aligned_prev)
-        self._prev_gray_roi = gray_roi
+            if np.isfinite(dx) and np.isfinite(dy):
+                m_shift = np.float32([[1, 0, dx], [0, 1, dy]])
+                aligned_prev = cv2.warpAffine(prev_gray, m_shift, (roi_w, roi_h), borderMode=cv2.BORDER_REPLICATE)
+                comp_diff = cv2.absdiff(gray_roi, aligned_prev)
 
         contours, _ = cv2.findContours(fg_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         detections: List[Detection] = []
